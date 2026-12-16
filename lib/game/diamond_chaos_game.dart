@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_config.dart';
+import 'package:diamond_chaos/sim/fielding_controller.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
@@ -10,17 +11,22 @@ import 'ballpark_renderer.dart';
 import 'baseball_component.dart';
 import 'batter_component.dart';
 import 'field_projection.dart';
+import 'fielder_component.dart';
 import 'pitcher_component.dart';
 
-/// Immutable snapshot of game/at-bat state pushed from [DiamondChaosGame] to
-/// Flutter HUD overlays.
+/// Immutable snapshot of game, Hitter's Eye, batting, and fielding state pushed
+/// from [DiamondChaosGame] to Flutter HUD overlays.
 class GameHudState {
   const GameHudState({
     required this.phase,
     required this.isWindingUp,
     required this.selectedPitch,
+    required this.pitchTargetX,
+    required this.pitchTargetZ,
     required this.pitchMeterValue,
     required this.lastPitchAccuracy,
+    required this.hittersEye,
+    required this.batterVision,
     required this.balls,
     required this.strikes,
     required this.outs,
@@ -30,6 +36,19 @@ class GameHudState {
     required this.homeRuns,
     required this.reticleX,
     required this.reticleZ,
+    required this.loadAndFireEnabled,
+    required this.isBatterLoaded,
+    required this.homeRunDerbyMode,
+    required this.derbyLongestHrFt,
+    required this.assistedFielding,
+    required this.fieldingPhase,
+    required this.fieldingOutcome,
+    required this.activeFielderLabel,
+    required this.ballHolderLabel,
+    required this.isChargingThrow,
+    required this.throwMeterValue,
+    required this.lastThrowQuality,
+    required this.runnerProgress,
     required this.lastSwing,
     required this.lastHitDistanceFt,
     required this.isHomeRun,
@@ -41,11 +60,19 @@ class GameHudState {
   final bool isWindingUp;
   final PitchType selectedPitch;
 
-  /// Live oscillating pitch timing/accuracy meter (`0.0..1.0`, sweet spot `0.5`).
+  /// Pitcher's chosen strike-zone aim spot in feet.
+  final double pitchTargetX;
+  final double pitchTargetZ;
+
+  /// Live oscillating MVP pitch meter (`0.0..1.0`, sweet spot `0.5`).
   final double pitchMeterValue;
 
-  /// Locked accuracy (`0.0..1.0`, where `1.0` is dead center) of the most recent pitch.
+  /// Locked accuracy (`0.0..1.0`) of the most recent thrown pitch.
   final double? lastPitchAccuracy;
+
+  /// Active Hitter's Eye pitch-tell visibility state.
+  final HittersEyeState hittersEye;
+  final int batterVision;
 
   final int balls;
   final int strikes;
@@ -55,9 +82,28 @@ class GameHudState {
   final int hits;
   final int homeRuns;
 
-  /// Current batting reticle position in world feet at home plate (`y = 0`).
+  /// Current batting reticle / directional aim coordinate at home plate (feet).
   final double reticleX;
   final double reticleZ;
+
+  /// MVP Load-and-Fire mode toggle & active coil state.
+  final bool loadAndFireEnabled;
+  final bool isBatterLoaded;
+
+  /// Home Run Derby practice mode toggle & longest HR record.
+  final bool homeRunDerbyMode;
+  final int derbyLongestHrFt;
+
+  /// MVP Fielding state & Hold-to-Throw Accuracy Meter.
+  final bool assistedFielding;
+  final FieldingPhase fieldingPhase;
+  final FieldingOutcome fieldingOutcome;
+  final String? activeFielderLabel;
+  final String? ballHolderLabel;
+  final bool isChargingThrow;
+  final double throwMeterValue;
+  final ThrowQuality? lastThrowQuality;
+  final double runnerProgress;
 
   final SwingResult? lastSwing;
   final double? lastHitDistanceFt;
@@ -69,20 +115,31 @@ class GameHudState {
       phase == AtBatPhase.selectingPitch && !isWindingUp;
 
   bool get canAdvancePitch => phase == AtBatPhase.deadBall;
+
+  bool get showThrowMeter =>
+      fieldingPhase == FieldingPhase.chargingThrow ||
+      fieldingPhase == FieldingPhase.throwInFlight;
 }
 
-/// Core Flame game assembling the retro stadium renderer, 3D baseball,
-/// pitcher/batter sprites, and driving [AtBatController] in [update].
+/// Core Flame game combining [BallparkRenderer], [BaseballComponent],
+/// [PitcherComponent], [BatterComponent], all 7 [FielderComponent]s, and
+/// [BatterRunnerComponent], driving both [AtBatController] and
+/// [FieldingController] in [update].
 class DiamondChaosGame extends FlameGame {
   DiamondChaosGame({
     BallparkConfig? ballparkConfig,
     AtBatController? controller,
+    FieldingController? fieldingController,
     this.windupDuration = 0.32,
-    this.autoAdvanceDelay = 3.0,
+    this.autoAdvanceDelay = 3.2,
     this.pitchMeterSpeed = 2.6,
+    this._loadAndFireEnabled = false,
+    this._homeRunDerbyMode = false,
   }) : ballparkConfig = ballparkConfig ?? const BallparkConfig(),
-       controller = controller ?? AtBatController() {
+       controller = controller ?? AtBatController(),
+       fieldingController = fieldingController ?? FieldingController() {
     projection = FieldProjection(viewportSize: Vector2(1280, 720));
+    _pitchTargetZ = this.controller.strikeZone.centerZ;
     hudState = ValueNotifier<GameHudState>(_buildHudSnapshot());
   }
 
@@ -90,21 +147,24 @@ class DiamondChaosGame extends FlameGame {
   static const String scorebugOverlay = 'scorebug';
   static const String pitchSelectorOverlay = 'pitchSelector';
   static const String battingControlsOverlay = 'battingControls';
+  static const String fieldingOverlay = 'fielding';
 
   /// Active stadium configuration used for rendering and home-run detection.
   final BallparkConfig ballparkConfig;
 
-  /// Pure-Dart baseball simulation controller.
+  /// Pure-Dart pitching & batting simulation controller.
   final AtBatController controller;
+
+  /// Pure-Dart 7-fielder defensive controller & Hold-to-Throw meter.
+  final FieldingController fieldingController;
 
   /// Duration of pitcher windup before ball release (seconds).
   final double windupDuration;
 
   /// Optional auto-advance delay in `deadBall` before returning to `selectingPitch`.
-  /// Set to `null` to disable auto-advance.
   final double? autoAdvanceDelay;
 
-  /// Oscillation angular speed of the pitch timing/accuracy meter (rad/s).
+  /// Oscillation angular speed of the MVP pitch meter (rad/s).
   final double pitchMeterSpeed;
 
   late final FieldProjection projection;
@@ -112,14 +172,23 @@ class DiamondChaosGame extends FlameGame {
   late final BaseballComponent baseballComponent;
   late final PitcherComponent pitcherComponent;
   late final BatterComponent batterComponent;
+  late final List<FielderComponent> fielderComponents;
+  late final BatterRunnerComponent runnerComponent;
 
   /// Reactive HUD state consumed by Flutter overlays.
   late final ValueNotifier<GameHudState> hudState;
 
   PitchType _selectedPitch = PitchType.fourSeamFastball;
+  double _pitchTargetX = 0.0;
+  double _pitchTargetZ = 2.5;
+
   double _pitchMeterPhase = 0.0;
   double _pitchMeterValue = 0.5;
   double? _lastPitchAccuracy;
+
+  bool _loadAndFireEnabled;
+  bool _homeRunDerbyMode;
+  int _derbyLongestHrFt = 0;
 
   bool _isWindingUp = false;
   double _windupElapsed = 0.0;
@@ -141,6 +210,10 @@ class DiamondChaosGame extends FlameGame {
   double _deadBallElapsed = 0.0;
 
   PitchType get selectedPitch => _selectedPitch;
+  double get pitchTargetX => _pitchTargetX;
+  double get pitchTargetZ => _pitchTargetZ;
+  bool get loadAndFireEnabled => _loadAndFireEnabled;
+  bool get homeRunDerbyMode => _homeRunDerbyMode;
   int get outs => _outs;
   int get inning => _inning;
   int get runs => _runs;
@@ -171,17 +244,36 @@ class DiamondChaosGame extends FlameGame {
       handedness: controller.batterHandedness,
     );
 
+    fielderComponents = [
+      for (final pos in FielderPosition.values)
+        FielderComponent(
+          projection: projection,
+          fieldingController: fieldingController,
+          position: pos,
+        ),
+    ];
+
+    runnerComponent = BatterRunnerComponent(
+      projection: projection,
+      fieldingController: fieldingController,
+    );
+
     baseballComponent = BaseballComponent(
       projection: projection,
       ball: controller.ball,
       isVisibleCallback: () =>
           controller.phase == AtBatPhase.pitchInFlight ||
-          controller.phase == AtBatPhase.ballInPlay,
+          controller.phase == AtBatPhase.ballInPlay ||
+          fieldingController.phase == FieldingPhase.chargingThrow ||
+          fieldingController.phase == FieldingPhase.throwInFlight,
+      hittersEyeCallback: () => controller.hittersEye,
     );
 
     await addAll([
       ballparkRenderer,
+      ...fielderComponents,
       pitcherComponent,
+      runnerComponent,
       batterComponent,
       baseballComponent,
     ]);
@@ -209,8 +301,50 @@ class DiamondChaosGame extends FlameGame {
     _publishHud();
   }
 
-  /// Moves the batting reticle directly to world coordinates `(x, z)` in feet,
-  /// clamped cleanly around the strike zone.
+  /// Aims the pitcher's target coordinate `(x, z)` in feet within/around the strike zone.
+  void setPitchTarget(double x, double z) {
+    _pitchTargetX = x.clamp(-1.25, 1.25);
+    _pitchTargetZ = z.clamp(1.1, 3.9);
+    _publishHud();
+  }
+
+  /// Updates batter Hitter's Eye vision (`0..100`).
+  void setBatterVision(int vision) {
+    controller.batterVision = vision;
+    _publishHud();
+  }
+
+  /// Toggles two-step MVP Load-and-Fire batting mode.
+  void setLoadAndFire(bool enabled) {
+    _loadAndFireEnabled = enabled;
+    if (!enabled) {
+      controller.cancelLoad();
+      if (isMounted && batterComponent.animState == BatterAnimState.loading) {
+        batterComponent.resetToIdle();
+      }
+    }
+    _publishHud();
+  }
+
+  /// Toggles Home Run Derby practice mode (grooved fastballs, no outs/fielding).
+  void setHomeRunDerby(bool enabled) {
+    _homeRunDerbyMode = enabled;
+    if (enabled) {
+      _selectedPitch = PitchType.fourSeamFastball;
+      _pitchTargetX = 0.0;
+      _pitchTargetZ = controller.strikeZone.centerZ;
+      fieldingController.reset();
+    }
+    _publishHud();
+  }
+
+  /// Toggles assisted defensive fielding auto-routing.
+  void setAssistedFielding(bool enabled) {
+    fieldingController.assistedFielding = enabled;
+    _publishHud();
+  }
+
+  /// Moves the batting reticle / directional aim directly in world feet.
   void moveReticleWorld(double x, double z) {
     final clampedX = x.clamp(-1.6, 1.6);
     final clampedZ = z.clamp(0.8, 4.2);
@@ -218,13 +352,18 @@ class DiamondChaosGame extends FlameGame {
     _publishHud();
   }
 
-  /// Nudges the batting reticle by `(dxFt, dzFt)` in world feet (for keyboard).
+  /// Nudges the batting reticle (or active fielder when manually fielding).
   void moveReticleByDelta(double dxFt, double dzFt) {
+    if (fieldingController.phase == FieldingPhase.trackingBall &&
+        !fieldingController.assistedFielding) {
+      fieldingController.moveActiveFielder(dxFt * 14.0, dzFt * 14.0);
+      _publishHud();
+      return;
+    }
     moveReticleWorld(controller.reticleX + dxFt, controller.reticleZ + dzFt);
   }
 
-  /// Maps a 2D screen [localPosition] (in game widget pixels) onto the
-  /// strike-zone plane (`y = 0`) and updates the batting reticle.
+  /// Maps a 2D screen [localPosition] onto the strike-zone plane (`y = 0`).
   void moveReticleToScreenOffset(ui.Offset localPosition) {
     final world = projection.unprojectToPlaneY(
       Vector2(localPosition.dx, localPosition.dy),
@@ -233,25 +372,64 @@ class DiamondChaosGame extends FlameGame {
     moveReticleWorld(world.x, world.z);
   }
 
-  /// Begins the pitcher windup and locks the current timing/accuracy meter.
+  /// Begins the first step of Load-and-Fire (coiling stride).
+  void startBatterLoad() {
+    controller.startLoad();
+    if (isMounted) {
+      batterComponent.triggerLoad();
+    }
+    _publishHud();
+  }
+
+  /// Begins charging the MVP Hold-to-Throw Accuracy Meter (`0.0..1.0`).
+  void beginFieldingThrowCharge() {
+    fieldingController.beginThrowCharge();
+    _publishHud();
+  }
+
+  /// Releases the Hold-to-Throw meter and fires the ball to 1st base.
+  ThrowQuality? releaseFieldingThrow({double? overrideMeterValue}) {
+    final quality = fieldingController.releaseThrow(
+      controller.ball,
+      overrideMeterValue: overrideMeterValue,
+    );
+    if (quality != null) {
+      _resultBanner = switch (quality) {
+        ThrowQuality.underthrow => 'WEAK THROW...',
+        ThrowQuality.greenLaser => 'LASER TO 1ST!',
+        ThrowQuality.overthrow => 'WILD THROW!',
+      };
+      _resultDetail = null;
+      _publishHud();
+    }
+    return quality;
+  }
+
+  /// Begins the pitcher windup and locks the current MVP Pitch Meter accuracy.
   ///
-  /// Optional [targetX] and [targetZ] override meter-derived strike-zone targeting.
+  /// Optional [targetX] and [targetZ] override meter/aimed strike-zone targeting.
   void startPitch({double? targetX, double? targetZ}) {
     if (controller.phase != AtBatPhase.selectingPitch || _isWindingUp) {
       return;
     }
 
-    final meterOffset = _pitchMeterValue - 0.5; // -0.5 .. +0.5
-    final accuracy = (1.0 - (meterOffset.abs() * 2.0)).clamp(0.0, 1.0);
-    _lastPitchAccuracy = accuracy;
+    if (_homeRunDerbyMode) {
+      _selectedPitch = PitchType.fourSeamFastball;
+      _lastPitchAccuracy = 1.0;
+      _pendingTargetX = targetX ?? 0.0;
+      _pendingTargetZ = targetZ ?? controller.strikeZone.centerZ;
+    } else {
+      final meterOffset = _pitchMeterValue - 0.5; // -0.5 .. +0.5
+      final accuracy = (1.0 - (meterOffset.abs() * 2.0)).clamp(0.0, 1.0);
+      _lastPitchAccuracy = accuracy;
 
-    // Dead-center meter throws a laser right to the heart of the strike zone;
-    // off-center meter drifts across or slightly outside the zone.
-    _pendingTargetX = targetX ?? (meterOffset * 1.6);
-    _pendingTargetZ =
-        targetZ ??
-        (controller.strikeZone.centerZ +
-            (_selectedPitch.index.isEven ? -1.0 : 1.0) * meterOffset * 0.85);
+      // Green center meter hits the pitcher's exact aimed spot; off-center drifts.
+      _pendingTargetX = targetX ?? (_pitchTargetX + meterOffset * 1.15);
+      _pendingTargetZ =
+          targetZ ??
+          (_pitchTargetZ +
+              (_selectedPitch.index.isEven ? -1.0 : 1.0) * meterOffset * 0.65);
+    }
 
     _resultBanner = null;
     _resultDetail = null;
@@ -259,6 +437,7 @@ class DiamondChaosGame extends FlameGame {
     _playResolved = false;
     _lastHitDistanceFt = null;
     _deadBallElapsed = 0.0;
+    fieldingController.reset();
 
     if (isMounted) {
       baseballComponent.clearTrail();
@@ -291,11 +470,13 @@ class DiamondChaosGame extends FlameGame {
     _publishHud();
   }
 
-  /// Triggers a batter swing (`powerSwing: false` = Contact, `true` = Power).
-  ///
-  /// Always triggers the batter sprite swing animation. If a pitch is currently
-  /// in flight, resolves contact via [AtBatController.swing].
-  SwingResult? triggerSwing({bool powerSwing = false}) {
+  /// Triggers a batter swing with MVP directional influence and optional
+  /// Load-and-Fire timing bonus.
+  SwingResult? triggerSwing({
+    bool powerSwing = false,
+    double? aimX,
+    double? aimZ,
+  }) {
     if (isMounted) {
       batterComponent.triggerSwing(powerSwing: powerSwing);
     }
@@ -304,12 +485,30 @@ class DiamondChaosGame extends FlameGame {
       return null;
     }
 
-    final result = controller.swing(powerSwing: powerSwing);
+    // Derive directional pull/push and fly/ground bias from reticle offset
+    // unless explicit aimX/aimZ are provided (reticle below center = lift,
+    // reticle above center = chop grounder).
+    final resolvedAimX =
+        aimX ?? (controller.reticleX / 1.4).clamp(-1.0, 1.0);
+    final resolvedAimZ =
+        aimZ ??
+        ((controller.strikeZone.centerZ - controller.reticleZ) / 1.4)
+            .clamp(-1.0, 1.0);
+
+    final result = controller.swing(
+      powerSwing: powerSwing,
+      aimX: resolvedAimX,
+      aimZ: resolvedAimZ,
+      useLoadAndFire: _loadAndFireEnabled,
+    );
     _lastSwing = result;
 
     if (!result.contactMade) {
       _deadBallElapsed = 0.0;
-      if (controller.outcome == AtBatOutcome.strikeout) {
+      if (_homeRunDerbyMode) {
+        _resultBanner = 'SWING & MISS';
+        _resultDetail = 'DERBY PRACTICE • ${_formatTimingLabel(result.timingError)}';
+      } else if (controller.outcome == AtBatOutcome.strikeout) {
         _recordOut();
         _resultBanner = 'STRIKEOUT!';
         _resultDetail = 'SWINGING • ${_formatTimingLabel(result.timingError)}';
@@ -329,9 +528,14 @@ class DiamondChaosGame extends FlameGame {
       _playResolved = false;
       _lastHitDistanceFt = 0.0;
       _resultBanner = 'IN PLAY!';
+      final loadTag = result.loadBonus > 0.25 ? ' • LOAD+' : '';
       _resultDetail =
           '${result.exitVelocityMph!.toStringAsFixed(1)} MPH • '
-          '${result.launchAngleDeg!.toStringAsFixed(1)}°';
+          '${result.launchAngleDeg!.toStringAsFixed(1)}°$loadTag';
+
+      if (!_homeRunDerbyMode) {
+        fieldingController.startPlay(controller.ball);
+      }
     }
 
     _publishHud();
@@ -344,7 +548,13 @@ class DiamondChaosGame extends FlameGame {
       return;
     }
 
-    controller.prepareNextPitch();
+    if (_homeRunDerbyMode) {
+      controller.resetAtBat();
+    } else {
+      controller.prepareNextPitch();
+    }
+
+    fieldingController.reset();
     _deadBallElapsed = 0.0;
     _isHomeRun = false;
     _playResolved = false;
@@ -367,7 +577,7 @@ class DiamondChaosGame extends FlameGame {
       return;
     }
 
-    // 1. Oscillate pitch timing/accuracy meter while selecting pitch.
+    // 1. Oscillate MVP pitch meter while selecting pitch.
     if (controller.phase == AtBatPhase.selectingPitch && !_isWindingUp) {
       _pitchMeterPhase += dt * pitchMeterSpeed;
       _pitchMeterValue = 0.5 + 0.5 * math.sin(_pitchMeterPhase);
@@ -384,77 +594,25 @@ class DiamondChaosGame extends FlameGame {
       return;
     }
 
-    // 3. Drive AtBatController simulation in fixed substeps for accuracy.
-    final prevPhase = controller.phase;
-    controller.update(dt);
-    final nextPhase = controller.phase;
-
-    // 4. Detect taken pitch (pitchInFlight -> deadBall without a swing).
-    if (prevPhase == AtBatPhase.pitchInFlight && nextPhase == AtBatPhase.deadBall) {
-      _deadBallElapsed = 0.0;
-      switch (controller.lastEvent) {
-        case PitchEvent.calledStrike:
-          if (controller.outcome == AtBatOutcome.strikeout) {
-            _recordOut();
-            _resultBanner = 'STRIKEOUT!';
-            _resultDetail = 'CALLED STRIKE THREE';
-          } else {
-            _resultBanner = 'CALLED STRIKE';
-            _resultDetail = '${controller.balls}-${controller.strikes} COUNT';
-          }
-        case PitchEvent.calledBall:
-          if (controller.outcome == AtBatOutcome.walk) {
-            _resultBanner = 'WALK!';
-            _resultDetail = 'BALL FOUR — TAKE YOUR BASE';
-          } else {
-            _resultBanner = 'BALL';
-            _resultDetail = '${controller.balls}-${controller.strikes} COUNT';
-          }
-        case PitchEvent.none:
-        case PitchEvent.swingingStrike:
-        case PitchEvent.foulBall:
-        case PitchEvent.fairContact:
-          break;
+    // 3. Handle pitch in flight (with live Hitter's Eye updates).
+    if (controller.phase == AtBatPhase.pitchInFlight) {
+      controller.update(dt);
+      if (controller.phase == AtBatPhase.deadBall) {
+        _handleTakenPitchResolved();
       }
       _publishHud();
       return;
     }
 
-    // 5. Monitor batted ball in play for live distance and Home Run detection.
-    if (prevPhase == AtBatPhase.ballInPlay) {
-      final pos = controller.ball.position;
-      final horizDist = math.sqrt(pos.x * pos.x + pos.y * pos.y);
-      _lastHitDistanceFt = math.max(_lastHitDistanceFt ?? 0.0, horizDist);
-
-      if (!_isHomeRun &&
-          controller.ball.bounceCount == 0 &&
-          ballparkConfig.isHomeRun(pos.x, pos.y, pos.z)) {
-        _isHomeRun = true;
-        _playResolved = true;
-        _homeRuns++;
-        _hits++;
-        _runs++;
-        _resultBanner = 'HOME RUN!';
-        _resultDetail = _formatBattedBallDetail(_lastHitDistanceFt!);
-      }
-
-      if (_isHomeRun &&
-          (controller.ball.bounceCount > 0 ||
-              horizDist > ballparkConfig.centerFieldDistance + 75.0)) {
-        _resultDetail = _formatBattedBallDetail(_lastHitDistanceFt!);
-        controller.endPlay();
-        _deadBallElapsed = 0.0;
-      } else if (controller.phase == AtBatPhase.deadBall && !_playResolved) {
-        _resolveFairBallInPlay();
-        _deadBallElapsed = 0.0;
-      }
-
+    // 4. Handle ball in play: Home Run detection + 7-fielder defensive play!
+    if (controller.phase == AtBatPhase.ballInPlay) {
+      _updateBallInPlay(dt);
       _publishHud();
       return;
     }
 
-    // 6. Auto-advance from deadBall back to selectingPitch after delay.
-    if (nextPhase == AtBatPhase.deadBall && autoAdvanceDelay != null) {
+    // 5. Auto-advance from deadBall back to selectingPitch after delay.
+    if (controller.phase == AtBatPhase.deadBall && autoAdvanceDelay != null) {
       _deadBallElapsed += dt;
       if (_deadBallElapsed >= autoAdvanceDelay!) {
         advanceToNextPitch();
@@ -462,30 +620,154 @@ class DiamondChaosGame extends FlameGame {
     }
   }
 
-  void _resolveFairBallInPlay() {
-    _playResolved = true;
-    final dist = _lastHitDistanceFt ?? 0.0;
-    final swing = _lastSwing;
-    final launch = swing?.launchAngleDeg ?? 0.0;
-    final exitVelo = swing?.exitVelocityMph ?? 0.0;
+  void _handleTakenPitchResolved() {
+    _deadBallElapsed = 0.0;
+    if (_homeRunDerbyMode) {
+      _resultBanner = 'TAKEN PITCH';
+      _resultDetail = 'DERBY PRACTICE';
+      return;
+    }
+    switch (controller.lastEvent) {
+      case PitchEvent.calledStrike:
+        if (controller.outcome == AtBatOutcome.strikeout) {
+          _recordOut();
+          _resultBanner = 'STRIKEOUT!';
+          _resultDetail = 'CALLED STRIKE THREE';
+        } else {
+          _resultBanner = 'CALLED STRIKE';
+          _resultDetail = '${controller.balls}-${controller.strikes} COUNT';
+        }
+      case PitchEvent.calledBall:
+        if (controller.outcome == AtBatOutcome.walk) {
+          _resultBanner = 'WALK!';
+          _resultDetail = 'BALL FOUR — TAKE YOUR BASE';
+        } else {
+          _resultBanner = 'BALL';
+          _resultDetail = '${controller.balls}-${controller.strikes} COUNT';
+        }
+      case PitchEvent.none:
+      case PitchEvent.swingingStrike:
+      case PitchEvent.foulBall:
+      case PitchEvent.fairContact:
+        break;
+    }
+  }
 
-    if (launch > 38.0 && dist < 305.0) {
-      _recordOut();
-      _resultBanner = 'FLY OUT';
-    } else if (launch < 5.0 && exitVelo < 75.0) {
-      _recordOut();
-      _resultBanner = 'GROUND OUT';
-    } else if (dist >= 335.0) {
-      _hits++;
-      _resultBanner = 'TRIPLE!';
-    } else if (dist >= 250.0) {
-      _hits++;
-      _resultBanner = 'DOUBLE!';
-    } else {
-      _hits++;
-      _resultBanner = 'SINGLE!';
+  void _updateBallInPlay(double dt) {
+    final fieldingPhase = fieldingController.phase;
+
+    // While charging or throwing to 1st base, FieldingController owns ball motion.
+    if (fieldingPhase == FieldingPhase.chargingThrow ||
+        fieldingPhase == FieldingPhase.throwInFlight) {
+      fieldingController.update(dt, controller.ball);
+      if (fieldingController.phase == FieldingPhase.playResolved) {
+        _resolveFieldingOutcome(fieldingController.outcome);
+      }
+      return;
     }
 
+    // Step batted ball physics via AtBatController.
+    controller.update(dt);
+
+    final pos = controller.ball.position;
+    final horizDist = math.sqrt(pos.x * pos.x + pos.y * pos.y);
+    _lastHitDistanceFt = math.max(_lastHitDistanceFt ?? 0.0, horizDist);
+
+    // Check Home Run via BallparkConfig.isHomeRun before any ground bounce!
+    if (!_isHomeRun &&
+        controller.ball.bounceCount == 0 &&
+        ballparkConfig.isHomeRun(pos.x, pos.y, pos.z)) {
+      _isHomeRun = true;
+      _playResolved = true;
+      _homeRuns++;
+      _hits++;
+      _runs++;
+      fieldingController.reset();
+      _derbyLongestHrFt = math.max(_derbyLongestHrFt, _lastHitDistanceFt!.round());
+      _resultBanner = 'HOME RUN!';
+      _resultDetail = _formatBattedBallDetail(_lastHitDistanceFt!);
+    }
+
+    if (_isHomeRun) {
+      _derbyLongestHrFt = math.max(_derbyLongestHrFt, _lastHitDistanceFt!.round());
+      _resultDetail = _formatBattedBallDetail(_lastHitDistanceFt!);
+      if (controller.ball.bounceCount > 0 ||
+          horizDist > ballparkConfig.centerFieldDistance + 75.0) {
+        controller.endPlay();
+        _deadBallElapsed = 0.0;
+      }
+      return;
+    }
+
+    // Drive active defensive pursuit & interception when not in HR Derby mode.
+    if (!_homeRunDerbyMode && fieldingController.phase == FieldingPhase.trackingBall) {
+      fieldingController.update(dt, controller.ball);
+      if (fieldingController.phase == FieldingPhase.chargingThrow) {
+        final holder = fieldingController.ballHolder?.label ?? 'INF';
+        _resultBanner = 'FIELDED BY $holder — THROW TO 1ST!';
+        _resultDetail = 'HOLD [E] OR THROW BUTTON • RELEASE IN GREEN';
+        return;
+      }
+      if (fieldingController.phase == FieldingPhase.playResolved) {
+        _resolveFieldingOutcome(fieldingController.outcome);
+        return;
+      }
+    }
+
+    // Fallback when ball settles naturally in play (e.g. Derby or unfielded hit).
+    if (controller.phase == AtBatPhase.deadBall && !_playResolved) {
+      _resolveUnfieldedBallInPlay();
+      _deadBallElapsed = 0.0;
+    }
+  }
+
+  void _resolveFieldingOutcome(FieldingOutcome outcome) {
+    _playResolved = true;
+    final dist = _lastHitDistanceFt ?? 0.0;
+    final holder = fieldingController.ballHolder?.label ?? 'DEF';
+
+    switch (outcome) {
+      case FieldingOutcome.flyOut:
+        _recordOut();
+        _resultBanner = 'OUT — FLY OUT ($holder)';
+        _resultDetail = _formatBattedBallDetail(dist);
+      case FieldingOutcome.groundOut:
+        _recordOut();
+        _resultBanner = 'OUT AT 1ST!';
+        _resultDetail = 'CRISP THROW BEATS RUNNER • ${dist.round()} FT';
+      case FieldingOutcome.baseHit:
+        _hits++;
+        _resultBanner = 'BASE HIT!';
+        _resultDetail = 'RUNNER SAFE AT 1ST • ${_formatBattedBallDetail(dist)}';
+      case FieldingOutcome.overthrowError:
+        _hits++;
+        _resultBanner = 'OVERTHROW! SAFE!';
+        _resultDetail = 'WILD RED-ZONE THROW PAST 1ST BASE';
+      case FieldingOutcome.none:
+        break;
+    }
+
+    controller.endPlay();
+    _deadBallElapsed = 0.0;
+  }
+
+  void _resolveUnfieldedBallInPlay() {
+    _playResolved = true;
+    final dist = _lastHitDistanceFt ?? 0.0;
+    if (_homeRunDerbyMode) {
+      _resultBanner = 'BASE HIT (${dist.round()} FT)';
+      _resultDetail = _formatBattedBallDetail(dist);
+      return;
+    }
+
+    _hits++;
+    if (dist >= 335.0) {
+      _resultBanner = 'BASE HIT — TRIPLE!';
+    } else if (dist >= 250.0) {
+      _resultBanner = 'BASE HIT — DOUBLE!';
+    } else {
+      _resultBanner = 'BASE HIT!';
+    }
     _resultDetail = _formatBattedBallDetail(dist);
   }
 
@@ -520,8 +802,12 @@ class DiamondChaosGame extends FlameGame {
     phase: controller.phase,
     isWindingUp: _isWindingUp,
     selectedPitch: _selectedPitch,
+    pitchTargetX: _pitchTargetX,
+    pitchTargetZ: _pitchTargetZ,
     pitchMeterValue: _pitchMeterValue,
     lastPitchAccuracy: _lastPitchAccuracy,
+    hittersEye: controller.hittersEye,
+    batterVision: controller.batterVision,
     balls: controller.balls,
     strikes: controller.strikes,
     outs: _outs,
@@ -531,6 +817,19 @@ class DiamondChaosGame extends FlameGame {
     homeRuns: _homeRuns,
     reticleX: controller.reticleX,
     reticleZ: controller.reticleZ,
+    loadAndFireEnabled: _loadAndFireEnabled,
+    isBatterLoaded: controller.isLoaded,
+    homeRunDerbyMode: _homeRunDerbyMode,
+    derbyLongestHrFt: _derbyLongestHrFt,
+    assistedFielding: fieldingController.assistedFielding,
+    fieldingPhase: fieldingController.phase,
+    fieldingOutcome: fieldingController.outcome,
+    activeFielderLabel: fieldingController.activeFielder?.label,
+    ballHolderLabel: fieldingController.ballHolder?.label,
+    isChargingThrow: fieldingController.isChargingThrow,
+    throwMeterValue: fieldingController.throwMeterValue,
+    lastThrowQuality: fieldingController.lastThrowQuality,
+    runnerProgress: fieldingController.runnerProgress,
     lastSwing: _lastSwing,
     lastHitDistanceFt: _lastHitDistanceFt,
     isHomeRun: _isHomeRun,

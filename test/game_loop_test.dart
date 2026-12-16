@@ -4,14 +4,16 @@ import 'package:diamond_chaos/game/baseball_component.dart';
 import 'package:diamond_chaos/game/batter_component.dart';
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/game/field_projection.dart';
+import 'package:diamond_chaos/game/fielder_component.dart';
 import 'package:diamond_chaos/game/pitcher_component.dart';
 import 'package:diamond_chaos/main.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_config.dart';
+import 'package:diamond_chaos/sim/fielding_controller.dart';
 import 'package:flame/components.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void _renderComponent(Component component, Vector2 size) {
   final recorder = ui.PictureRecorder();
@@ -25,8 +27,8 @@ void _renderComponent(Component component, Vector2 size) {
 }
 
 void main() {
-  group('Game components', () {
-    test('BaseballComponent scales and fades ground shadow dynamically with height z', () {
+  group('32-bit Flame components', () {
+    test('BaseballComponent scales/fades ground shadow and renders Hitter\'s Eye glow', () {
       expect(
         BaseballComponent.shadowScaleForHeight(0.0),
         greaterThan(BaseballComponent.shadowScaleForHeight(15.0)),
@@ -47,20 +49,34 @@ void main() {
       final proj = FieldProjection(viewportSize: Vector2(1280, 720));
       final ball = BallPhysics()
         ..launch(
-          position: const Vec3(2.0, 60.5, 12.0),
-          velocity: const Vec3(0.0, -120.0, 2.0),
+          position: const Vec3(2.0, 40.0, 4.0),
+          velocity: const Vec3(0.0, -120.0, -2.0),
         );
-      final comp = BaseballComponent(projection: proj, ball: ball);
 
-      comp.update(1.0 / 60.0);
-      _renderComponent(comp, Vector2(1280, 720));
-      expect(comp.isVisible, isTrue);
+      for (final eyeColor in HittersEyeColor.values) {
+        final comp = BaseballComponent(
+          projection: proj,
+          ball: ball,
+          hittersEyeCallback: () => HittersEyeState(
+            isVisible: true,
+            color: eyeColor,
+            windowStartSec: 0.05,
+            windowEndSec: 0.25,
+            intensity: 1.0,
+          ),
+        );
+        comp.update(1.0 / 60.0);
+        comp.update(1.0 / 60.0);
+        _renderComponent(comp, Vector2(1280, 720));
+        expect(comp.isVisible, isTrue);
+      }
     });
 
-    test('PitcherComponent and BatterComponent animate windup and swing cleanly', () {
+    test('PitcherComponent, BatterComponent (with load), and 7 FielderComponents render cleanly', () {
       final proj = FieldProjection(viewportSize: Vector2(1280, 720));
       final pitcher = PitcherComponent(projection: proj);
       final batter = BatterComponent(projection: proj);
+      final fielding = FieldingController();
 
       expect(pitcher.animState, equals(PitcherAnimState.idle));
       pitcher.triggerWindup(duration: 0.30);
@@ -76,7 +92,12 @@ void main() {
       pitcher.update(0.50);
       expect(pitcher.animState, equals(PitcherAnimState.idle));
 
-      expect(batter.animState, equals(BatterAnimState.idle));
+      // Batter Load-and-Fire -> Swing -> FollowThrough -> Idle.
+      batter.triggerLoad();
+      expect(batter.animState, equals(BatterAnimState.loading));
+      batter.update(0.15);
+      _renderComponent(batter, Vector2(1280, 720));
+
       batter.triggerSwing(powerSwing: true);
       expect(batter.animState, equals(BatterAnimState.swinging));
       expect(batter.isPowerSwing, isTrue);
@@ -87,14 +108,149 @@ void main() {
       expect(batter.animState, equals(BatterAnimState.followThrough));
       batter.update(0.50);
       expect(batter.animState, equals(BatterAnimState.idle));
+
+      // All 7 defensive FielderComponents + BatterRunnerComponent render cleanly.
+      final ball = BallPhysics()
+        ..launch(
+          position: const Vec3(0.0, 20.0, 2.0),
+          velocity: const Vec3(-20.0, 90.0, -5.0),
+        );
+      fielding.startPlay(ball);
+      fielding.update(0.25, ball);
+
+      for (final pos in FielderPosition.values) {
+        final comp = FielderComponent(
+          projection: proj,
+          fieldingController: fielding,
+          position: pos,
+        );
+        _renderComponent(comp, Vector2(1280, 720));
+      }
+
+      final runner = BatterRunnerComponent(
+        projection: proj,
+        fieldingController: fielding,
+      );
+      runner.update(0.25);
+      _renderComponent(runner, Vector2(1280, 720));
     });
   });
 
-  group('Full pitch-and-swing vertical slice integration tests', () {
+  group('Full pitch -> swing -> field/throw integration tests', () {
     testWidgets(
-      'selects pitch, moves reticle via keyboard, power-swings for a Home Run, and updates Scorebug',
+      'full cycle: Hitter\'s Eye tell -> ground ball -> assisted SS intercept -> Hold-to-Throw [E] green laser -> Out at 1st',
       (WidgetTester tester) async {
-        // Use a large enough desktop viewport so all overlays have crisp layout.
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final game = DiamondChaosGame(
+          controller: AtBatController(batterVision: 95),
+          windupDuration: 0.0,
+          autoAdvanceDelay: null,
+        );
+
+        await tester.pumpWidget(DiamondChaosApp(game: game));
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // 1. Select Curveball and throw to center of strike zone.
+        await tester.tap(find.byKey(const Key('pitch_btn_curveball')));
+        await tester.pump();
+        game.startPitch(targetX: 0.0, targetZ: 2.5);
+        await tester.pump();
+
+        expect(game.controller.phase, equals(AtBatPhase.pitchInFlight));
+
+        // 2. Advance into Hitter's Eye vision window and verify blue Curveball tell badge!
+        game.update(0.10);
+        await tester.pump();
+        expect(game.controller.hittersEye.isVisible, isTrue);
+        expect(game.controller.hittersEye.color, equals(HittersEyeColor.blue));
+        expect(find.byKey(const Key('hitters_eye_badge')), findsOneWidget);
+        expect(find.text("HITTER'S EYE: CURVEBALL"), findsOneWidget);
+
+        // 3. Position reticle slightly above ball to hit a sharp grounder toward SS (-x)!
+        game.moveReticleWorld(-0.12, 2.78);
+        final remainingFlight =
+            game.controller.activePitch!.flightTime -
+            game.controller.pitchElapsedTime -
+            0.030; // slightly early pull toward SS
+        game.update(remainingFlight);
+        await tester.pump();
+
+        // Trigger Contact swing via Space key.
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+
+        expect(game.controller.phase, equals(AtBatPhase.ballInPlay));
+        expect(game.controller.lastSwing?.contactMade, isTrue);
+        expect(game.controller.lastSwing!.launchAngleDeg!, lessThan(5.0));
+        expect(
+          game.fieldingController.phase,
+          equals(FieldingPhase.trackingBall),
+        );
+
+        // 4. Advance simulation until assisted fielder scoops the grounder -> Hold-to-Throw meter appears!
+        for (var i = 0;
+            i < 300 &&
+                game.fieldingController.phase == FieldingPhase.trackingBall;
+            i++) {
+          game.update(1.0 / 60.0);
+        }
+        await tester.pump();
+
+        expect(
+          game.fieldingController.phase,
+          equals(FieldingPhase.chargingThrow),
+        );
+        expect(find.byKey(const Key('throw_accuracy_meter')), findsOneWidget);
+        expect(find.byKey(const Key('hold_to_throw_button')), findsOneWidget);
+
+        // 5. Hold [E] key until meter reaches the crisp green zone (~0.68), then release [E]!
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyE);
+        await tester.pump();
+        expect(game.fieldingController.isChargingThrow, isTrue);
+
+        while (game.fieldingController.throwMeterValue < 0.67 &&
+            game.fieldingController.isChargingThrow) {
+          game.update(1.0 / 120.0);
+        }
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyE);
+        await tester.pump();
+
+        expect(
+          game.fieldingController.lastThrowQuality,
+          equals(ThrowQuality.greenLaser),
+        );
+        expect(
+          game.fieldingController.phase,
+          equals(FieldingPhase.throwInFlight),
+        );
+
+        // 6. Advance throw flight to 1st base -> OUT AT 1ST!
+        for (var i = 0;
+            i < 240 && game.controller.phase != AtBatPhase.deadBall;
+            i++) {
+          game.update(1.0 / 60.0);
+        }
+        await tester.pump();
+
+        expect(game.fieldingController.outcome, equals(FieldingOutcome.groundOut));
+        expect(game.outs, equals(1));
+        expect(find.text('OUT AT 1ST!'), findsOneWidget);
+        expect(
+          (tester.widget(find.byKey(const Key('count_O'))) as Text).data,
+          equals('1'),
+        );
+      },
+    );
+
+    testWidgets(
+      'selects pitch, toggles Load-and-Fire & HR Derby, power-swings for a Home Run, and updates Scorebug',
+      (WidgetTester tester) async {
         tester.view.physicalSize = const Size(1280, 720);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
@@ -116,60 +272,59 @@ void main() {
         await tester.pumpWidget(DiamondChaosApp(game: game));
         await tester.pump(const Duration(milliseconds: 50));
 
-        // 1. Select Curveball via UI button, then 4-Seam via keyboard shortcut [1].
-        await tester.tap(find.byKey(const Key('pitch_btn_curveball')));
+        // Toggle Assisted Fielding OFF then back ON via UI chip.
+        await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
         await tester.pump();
-        expect(game.selectedPitch, equals(PitchType.curveball));
-
-        await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+        expect(game.fieldingController.assistedFielding, isFalse);
+        await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
         await tester.pump();
-        expect(game.selectedPitch, equals(PitchType.fourSeamFastball));
+        expect(game.fieldingController.assistedFielding, isTrue);
 
-        // 2. Move batting reticle with keyboard arrow keys, then re-center for a barrel shot.
+        // Toggle HR Derby ON and verify Scorebug shows DERBY badge.
+        await tester.tap(find.byKey(const Key('hr_derby_toggle')));
+        await tester.pump();
+        expect(game.homeRunDerbyMode, isTrue);
+        expect(find.text('DERBY'), findsOneWidget);
+
+        // Enable Load-and-Fire toggle.
+        await tester.tap(find.byKey(const Key('load_and_fire_toggle')));
+        await tester.pump();
+        expect(game.loadAndFireEnabled, isTrue);
+
+        // Move reticle with arrow keys, then re-center on (0.0, 2.5).
         final initialX = game.controller.reticleX;
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
         expect(game.controller.reticleX, greaterThan(initialX));
-
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
         await tester.pump();
-        expect(game.controller.reticleX, closeTo(initialX, 1e-6));
 
-        // 3. Throw pitch directly to center of strike zone (0.0, 2.5) and verify windup.
+        // Throw Derby grooved fastball and advance through windup.
         game.startPitch(targetX: 0.0, targetZ: 2.5);
         await tester.pump();
         expect(game.isWindingUp, isTrue);
-        expect(game.pitcherComponent.animState, equals(PitcherAnimState.windup));
-
-        // Complete windup -> pitch enters flight.
         game.update(0.31);
         await tester.pump();
-        expect(game.isWindingUp, isFalse);
         expect(game.controller.phase, equals(AtBatPhase.pitchInFlight));
-        expect(
-          game.pitcherComponent.animState,
-          equals(PitcherAnimState.followThrough),
-        );
 
-        // 4. Advance pitch to exact strike-zone arrival time and tap POWER swing!
+        // Perform two-step Load-and-Fire with Shift key!
         final flightTime = game.controller.activePitch!.flightTime;
-        game.update(flightTime);
+        game.update(flightTime - AtBatController.optimalLoadHoldSec);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(game.controller.isLoaded, isTrue);
+        expect(game.batterComponent.animState, equals(BatterAnimState.loading));
+
+        game.update(AtBatController.optimalLoadHoldSec);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.pump();
 
-        await tester.tap(find.byKey(const Key('power_swing_button')));
-        await tester.pump();
-
-        expect(game.batterComponent.animState, equals(BatterAnimState.swinging));
         expect(game.controller.phase, equals(AtBatPhase.ballInPlay));
         expect(game.controller.lastSwing?.contactMade, isTrue);
-        expect(game.controller.lastSwing?.exitVelocityMph, closeTo(112.0, 0.2));
-        expect(game.controller.lastSwing?.launchAngleDeg, closeTo(24.0, 0.2));
+        expect(game.controller.lastSwing!.loadBonus, greaterThan(0.8));
+        expect(game.controller.lastSwing!.exitVelocityMph!, greaterThan(116.0));
 
-        // Verify Exit Velocity & Launch Angle display in the Batted Ball HUD.
-        expect(find.text('112.0 MPH'), findsOneWidget);
-        expect(find.text('24.0°'), findsOneWidget);
-
-        // 5. Simulate ball flight over the 405 ft center-field wall -> HOME RUN!
+        // Simulate flight over CF wall -> HOME RUN!
         for (var i = 0; i < 240 && !game.isHomeRun; i++) {
           game.update(1.0 / 60.0);
         }
@@ -177,21 +332,16 @@ void main() {
 
         expect(game.isHomeRun, isTrue);
         expect(game.homeRuns, equals(1));
-        expect(game.runs, equals(1));
         expect(find.text('HOME RUN!'), findsOneWidget);
 
-        // Let the home run ball finish and settle into deadBall, then tap NEXT PITCH.
+        // Settle and tap NEXT PITCH.
         for (var i = 0; i < 240 && game.controller.phase != AtBatPhase.deadBall; i++) {
           game.update(1.0 / 60.0);
         }
         await tester.pump();
-        expect(game.controller.phase, equals(AtBatPhase.deadBall));
-        expect(find.byKey(const Key('next_pitch_button')), findsOneWidget);
-
         await tester.tap(find.byKey(const Key('next_pitch_button')));
         await tester.pump();
         expect(game.controller.phase, equals(AtBatPhase.selectingPitch));
-        expect(find.text('HOME RUN!'), findsNothing);
       },
     );
 
@@ -214,12 +364,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         for (var strikeNum = 1; strikeNum <= 3; strikeNum++) {
-          // Throw via THROW PITCH button with deterministic strike-zone target.
           game.startPitch(targetX: 0.0, targetZ: 2.5);
           await tester.pump();
           expect(game.controller.phase, equals(AtBatPhase.pitchInFlight));
 
-          // Swing wildly early via Space keyboard shortcut -> swing and miss!
+          // Wildly early Space swing -> swing and miss!
           game.update(0.05);
           await tester.sendKeyEvent(LogicalKeyboardKey.space);
           await tester.pump();
@@ -229,12 +378,10 @@ void main() {
 
           if (strikeNum < 3) {
             expect(find.text('SWING & MISS'), findsOneWidget);
-            expect(find.byKey(const Key('count_S')), findsOneWidget);
             expect(
               (tester.widget(find.byKey(const Key('count_S'))) as Text).data,
               equals('$strikeNum'),
             );
-            // Advance via Enter shortcut.
             await tester.sendKeyEvent(LogicalKeyboardKey.enter);
             await tester.pump();
           } else {

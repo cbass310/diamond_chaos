@@ -1,15 +1,17 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:flame/game.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'batting_controls_overlay.dart';
+import 'fielding_overlay.dart';
 import 'pitch_selector_overlay.dart';
 import 'scorebug_overlay.dart';
 
-/// Hosts the [GameWidget] for [DiamondChaosGame] with keyboard shortcuts and
-/// the three retro HUD overlays (Scorebug, Pitch Selector, Batting Controls).
+/// Hosts the [GameWidget] for [DiamondChaosGame] with keyboard controls
+/// (directional aim, pitch selection, Load-and-Fire swing, Hold-to-Throw `[E]`)
+/// and the four 32-bit broadcast HUD overlays.
 class GameScreen extends StatefulWidget {
   const GameScreen({this.game, super.key});
 
@@ -39,13 +41,42 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   bool _handleHardwareKeyEvent(KeyEvent event) {
+    final key = event.logicalKey;
+
+    // Hold-to-Throw [E]: KeyDown charges meter, KeyUp releases throw to 1st base!
+    if (key == LogicalKeyboardKey.keyE) {
+      if (event is KeyDownEvent) {
+        _game.beginFieldingThrowCharge();
+        return true;
+      }
+      if (event is KeyUpEvent) {
+        _game.releaseFieldingThrow();
+        return true;
+      }
+      return false;
+    }
+
+    // Load-and-Fire release on KeyUp for Space / Shift / X when mode is enabled.
+    if (event is KeyUpEvent && _game.loadAndFireEnabled) {
+      if (key == LogicalKeyboardKey.space) {
+        _game.triggerSwing(powerSwing: false);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyX ||
+          key == LogicalKeyboardKey.keyK ||
+          key == LogicalKeyboardKey.shiftLeft ||
+          key == LogicalKeyboardKey.shiftRight) {
+        _game.triggerSwing(powerSwing: true);
+        return true;
+      }
+      return false;
+    }
+
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return false;
     }
 
-    final key = event.logicalKey;
-
-    // Reticle movement (Arrows or WASD).
+    // Reticle / directional aim movement (Arrows or WASD).
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyA) {
       _game.moveReticleByDelta(-_keyboardReticleStepFt, 0.0);
       return true;
@@ -101,7 +132,11 @@ class _GameScreenState extends State<GameScreen> {
 
     // Contact swing [Space].
     if (key == LogicalKeyboardKey.space) {
-      _game.triggerSwing(powerSwing: false);
+      if (_game.loadAndFireEnabled) {
+        _game.startBatterLoad();
+      } else {
+        _game.triggerSwing(powerSwing: false);
+      }
       return true;
     }
 
@@ -110,7 +145,11 @@ class _GameScreenState extends State<GameScreen> {
         key == LogicalKeyboardKey.keyK ||
         key == LogicalKeyboardKey.shiftLeft ||
         key == LogicalKeyboardKey.shiftRight) {
-      _game.triggerSwing(powerSwing: true);
+      if (_game.loadAndFireEnabled) {
+        _game.startBatterLoad();
+      } else {
+        _game.triggerSwing(powerSwing: true);
+      }
       return true;
     }
 
@@ -127,6 +166,7 @@ class _GameScreenState extends State<GameScreen> {
         initialActiveOverlays: const [
           DiamondChaosGame.battingControlsOverlay,
           DiamondChaosGame.pitchSelectorOverlay,
+          DiamondChaosGame.fieldingOverlay,
           DiamondChaosGame.scorebugOverlay,
         ],
         overlayBuilderMap: {
@@ -134,6 +174,8 @@ class _GameScreenState extends State<GameScreen> {
               BattingControlsOverlay(game: game),
           DiamondChaosGame.pitchSelectorOverlay: (context, game) =>
               PitchSelectorOverlay(game: game),
+          DiamondChaosGame.fieldingOverlay: (context, game) =>
+              FieldingOverlay(game: game),
           DiamondChaosGame.scorebugOverlay: (context, game) =>
               ScorebugOverlay(game: game),
         },

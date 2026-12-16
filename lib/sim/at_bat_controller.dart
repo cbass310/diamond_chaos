@@ -38,6 +38,43 @@ enum PitchEvent {
   fairContact,
 }
 
+/// Pure-Dart Hitter's Eye pitch-tell visibility snapshot.
+class HittersEyeState {
+  const HittersEyeState({
+    required this.isVisible,
+    required this.color,
+    required this.windowStartSec,
+    required this.windowEndSec,
+    required this.intensity,
+  });
+
+  static const HittersEyeState hidden = HittersEyeState(
+    isVisible: false,
+    color: null,
+    windowStartSec: 0.0,
+    windowEndSec: 0.0,
+    intensity: 0.0,
+  );
+
+  /// Whether the pitch-type tell should currently be highlighted.
+  final bool isVisible;
+
+  /// Active pitch-type tell color category (`null` when not visible).
+  final HittersEyeColor? color;
+
+  /// Time after pitch release (seconds) when the tell becomes visible.
+  final double windowStartSec;
+
+  /// Time after pitch release (seconds) when the tell disappears.
+  final double windowEndSec;
+
+  /// Smooth visual highlight intensity (`0.0` hidden .. `1.0` peak flash).
+  final double intensity;
+
+  /// Total duration (seconds) of the tell window.
+  double get windowDurationSec => math.max(0.0, windowEndSec - windowStartSec);
+}
+
 /// Strike-zone bounds at home plate (`y = 0`), measured in feet.
 class StrikeZone {
   const StrikeZone({
@@ -97,6 +134,9 @@ class SwingResult {
     required this.sprayAngleDeg,
     required this.launchAngleDeg,
     required this.exitVelocityMph,
+    this.aimX = 0.0,
+    this.aimZ = 0.0,
+    this.loadBonus = 0.0,
   });
 
   /// Whether bat-to-ball contact occurred.
@@ -117,7 +157,7 @@ class SwingResult {
   /// Reticle-only contact quality (`0.0` outside radius .. `1.0` dead center).
   final double reticleContactQuality;
 
-  /// Combined contact quality (`0.0` .. `1.0`) factoring reticle accuracy and timing.
+  /// Combined contact quality (`0.0` .. `1.0`) factoring reticle accuracy, timing, and load.
   final double contactQuality;
 
   /// Horizontal spray angle in degrees (`0°` = center field, `< 0°` = left field,
@@ -129,18 +169,29 @@ class SwingResult {
 
   /// Batted-ball exit velocity in MPH. `null` on a swing-and-miss.
   final double? exitVelocityMph;
+
+  /// Applied directional horizontal influence (`-1.0` left .. `+1.0` right).
+  final double aimX;
+
+  /// Applied directional vertical influence (`-1.0` grounder .. `+1.0` fly ball).
+  final double aimZ;
+
+  /// Load-and-Fire timing bonus (`0.0` .. `1.0`) applied to exit velocity and contact.
+  final double loadBonus;
 }
 
-/// Pure-Dart controller managing an at-bat lifecycle, count, pitch trajectory
-/// solving, and batting contact physics.
+/// Pure-Dart controller managing an at-bat lifecycle, count, Hitter's Eye
+/// vision window, pitch trajectory solving, and MVP directional batting physics.
 class AtBatController {
   AtBatController({
     this.strikeZone = const StrikeZone(),
     this.batterHandedness = BatterHandedness.right,
+    int batterVision = 75,
     BallPhysics? ball,
     double? initialReticleX,
     double? initialReticleZ,
-  }) : ball = ball ?? BallPhysics(),
+  }) : _batterVision = batterVision.clamp(0, 100),
+       ball = ball ?? BallPhysics(),
        _reticleX = initialReticleX ?? 0.0,
        _reticleZ = initialReticleZ ?? strikeZone.centerZ;
 
@@ -171,6 +222,21 @@ class AtBatController {
   /// Fair/foul boundary angle from center field (degrees).
   static const double foulLineAngleDeg = 45.0;
 
+  /// Maximum directional spray angle influence from `aimX` (degrees).
+  static const double directionalSprayBiasDeg = 16.0;
+
+  /// Maximum directional launch angle influence from `aimZ` (degrees).
+  static const double directionalLaunchBiasDeg = 14.0;
+
+  /// Optimal Load-and-Fire stride hold time before firing swing (seconds).
+  static const double optimalLoadHoldSec = 0.22;
+
+  /// Load-and-Fire hold tolerance around [optimalLoadHoldSec] (seconds).
+  static const double loadHoldToleranceSec = 0.18;
+
+  /// Maximum exit velocity boost (MPH) granted by a well-timed Load-and-Fire.
+  static const double maxLoadExitVeloBonusMph = 8.0;
+
   /// Maximum time a ball remains in play before auto-transitioning to dead ball (seconds).
   static const double maxBallInPlayDuration = 12.0;
 
@@ -183,6 +249,8 @@ class AtBatController {
   /// 3D ball physics instance driven by this controller.
   final BallPhysics ball;
 
+  int _batterVision;
+
   AtBatPhase _phase = AtBatPhase.selectingPitch;
   AtBatOutcome _outcome = AtBatOutcome.inProgress;
   PitchEvent _lastEvent = PitchEvent.none;
@@ -192,6 +260,9 @@ class AtBatController {
 
   double _reticleX;
   double _reticleZ;
+
+  bool _isLoaded = false;
+  double? _loadStartPitchTime;
 
   PitchTrajectorySolution? _activePitch;
   double _pitchElapsedTime = 0.0;
@@ -205,17 +276,111 @@ class AtBatController {
   int get balls => _balls;
   int get strikes => _strikes;
 
+  /// Batter vision rating (`0..100`) governing Hitter's Eye reveal time & duration.
+  int get batterVision => _batterVision;
+  set batterVision(int value) {
+    _batterVision = value.clamp(0, 100);
+  }
+
   double get reticleX => _reticleX;
   double get reticleZ => _reticleZ;
+
+  /// Whether the batter is currently coiled/loaded for a Load-and-Fire swing.
+  bool get isLoaded => _isLoaded;
 
   PitchTrajectorySolution? get activePitch => _activePitch;
   double get pitchElapsedTime => _pitchElapsedTime;
   SwingResult? get lastSwing => _lastSwing;
 
+  /// Computes the Hitter's Eye visibility window `(startSec, durationSec, endSec)`
+  /// for a given [vision] rating (`0..100`).
+  ///
+  /// Higher vision reveals the pitch color earlier after release and keeps it
+  /// visible longer. Vision `0` disables Hitter's Eye completely.
+  static ({double startSec, double durationSec, double endSec})
+  computeHittersEyeWindow(int vision) {
+    final clamped = vision.clamp(0, 100);
+    if (clamped == 0) {
+      return (startSec: 0.0, durationSec: 0.0, endSec: 0.0);
+    }
+    final v = clamped / 100.0;
+    final startSec = 0.16 - 0.12 * v; // 0.16s (low) -> 0.04s (100 vision)
+    final durationSec = 0.05 + 0.21 * v; // 0.05s (low) -> 0.26s (100 vision)
+    return (
+      startSec: startSec,
+      durationSec: durationSec,
+      endSec: startSec + durationSec,
+    );
+  }
+
+  /// Current Hitter's Eye pitch-tell state for the active pitch in flight.
+  HittersEyeState get hittersEye {
+    if (_phase != AtBatPhase.pitchInFlight || _activePitch == null) {
+      return HittersEyeState.hidden;
+    }
+    if (_batterVision <= 0) {
+      return HittersEyeState.hidden;
+    }
+
+    final pitch = _activePitch!;
+    final window = computeHittersEyeWindow(_batterVision);
+    final start = window.startSec;
+    final end = math.min(window.endSec, pitch.flightTime);
+
+    if (end <= start) {
+      return HittersEyeState.hidden;
+    }
+
+    final t = _pitchElapsedTime;
+    if (t < start || t > end) {
+      return HittersEyeState(
+        isVisible: false,
+        color: null,
+        windowStartSec: start,
+        windowEndSec: end,
+        intensity: 0.0,
+      );
+    }
+
+    // Smooth ease-in/out intensity across the active tell window.
+    final norm = ((t - start) / (end - start)).clamp(0.0, 1.0);
+    final double intensity;
+    if (norm < 0.2) {
+      intensity = norm / 0.2;
+    } else if (norm > 0.8) {
+      intensity = (1.0 - norm) / 0.2;
+    } else {
+      intensity = 1.0;
+    }
+
+    return HittersEyeState(
+      isVisible: true,
+      color: pitch.pitchType.hittersEyeColor,
+      windowStartSec: start,
+      windowEndSec: end,
+      intensity: intensity.clamp(0.0, 1.0),
+    );
+  }
+
   /// Updates the batter's aiming reticle position in the strike-zone plane (feet).
   void setReticle(double x, double z) {
     _reticleX = x;
     _reticleZ = z;
+  }
+
+  /// Starts the first step of a two-step Load-and-Fire swing (coiling stride).
+  void startLoad() {
+    if (_phase == AtBatPhase.pitchInFlight || _phase == AtBatPhase.selectingPitch) {
+      _isLoaded = true;
+      _loadStartPitchTime =
+          _phase == AtBatPhase.pitchInFlight ? _pitchElapsedTime : 0.0;
+    }
+  }
+
+  /// Cancels any active Load-and-Fire coil without swinging.
+  void cancelLoad() {
+    _isLoaded = false;
+    _loadStartPitchTime = null;
   }
 
   /// Solves the exact initial velocity and flight time required for a pitch of
@@ -295,6 +460,8 @@ class AtBatController {
     _playElapsedTime = 0.0;
     _lastSwing = null;
     _lastEvent = PitchEvent.none;
+    _isLoaded = false;
+    _loadStartPitchTime = null;
 
     ball.launch(
       position: solution.releasePosition,
@@ -341,11 +508,16 @@ class AtBatController {
 
   /// Executes a batter swing during [AtBatPhase.pitchInFlight].
   ///
-  /// Calculates timing error relative to plate arrival, reticle contact quality,
-  /// spray angle, and launch angle. Launches the batted ball into
-  /// [AtBatPhase.ballInPlay] on fair contact, or transitions to [AtBatPhase.deadBall]
-  /// on a whiff or foul ball.
-  SwingResult swing({bool powerSwing = false}) {
+  /// Supports MVP directional influence via [aimX] (`-1.0` left / pull bias to
+  /// `+1.0` right / push bias) and [aimZ] (`-1.0` grounder bias to `+1.0`
+  /// fly-ball bias), Contact vs. Power swing tuning, and an optional two-step
+  /// Load-and-Fire timing bonus when [useLoadAndFire] is `true` after [startLoad].
+  SwingResult swing({
+    bool powerSwing = false,
+    double aimX = 0.0,
+    double aimZ = 0.0,
+    bool useLoadAndFire = false,
+  }) {
     if (_phase != AtBatPhase.pitchInFlight) {
       throw StateError(
         'Cannot swing unless a pitch is in flight (current phase: $_phase).',
@@ -353,6 +525,22 @@ class AtBatController {
     }
 
     final pitch = _activePitch!;
+    final clampedAimX = aimX.clamp(-1.0, 1.0);
+    final clampedAimZ = aimZ.clamp(-1.0, 1.0);
+
+    // Evaluate optional two-step Load-and-Fire timing bonus.
+    var loadBonus = 0.0;
+    if (useLoadAndFire && _isLoaded) {
+      final holdDuration = _pitchElapsedTime - (_loadStartPitchTime ?? 0.0);
+      loadBonus =
+          (1.0 -
+                  (holdDuration - optimalLoadHoldSec).abs() /
+                      loadHoldToleranceSec)
+              .clamp(0.0, 1.0);
+    }
+    _isLoaded = false;
+    _loadStartPitchTime = null;
+
     final maxTimingWindow = powerSwing ? powerTimingWindow : normalTimingWindow;
     final reticleRadius = powerSwing ? powerReticleRadius : normalReticleRadius;
 
@@ -379,6 +567,9 @@ class AtBatController {
         sprayAngleDeg: null,
         launchAngleDeg: null,
         exitVelocityMph: null,
+        aimX: clampedAimX,
+        aimZ: clampedAimZ,
+        loadBonus: loadBonus,
       );
       _lastSwing = miss;
       _recordStrike(PitchEvent.swingingStrike);
@@ -386,28 +577,35 @@ class AtBatController {
       return miss;
     }
 
-    // Contact quality combines reticle accuracy and timing precision.
+    // Contact quality combines reticle accuracy, timing precision, and Load-and-Fire.
     final timingQuality =
         (1.0 - timingError.abs() / maxTimingWindow).clamp(0.0, 1.0);
-    final contactQuality =
-        math.sqrt(reticleContactQuality * timingQuality).clamp(0.0, 1.0);
+    final baseQuality = math.sqrt(reticleContactQuality * timingQuality);
+    final contactQuality = (baseQuality + loadBonus * 0.10).clamp(0.0, 1.0);
 
-    // Spray angle: for a right-handed batter, early (< 0) pulls to left field (< 0)
-    // and late (> 0) pushes to right field (> 0). Reversed for left-handed batters.
+    // Spray angle: timing sets primary pull/push direction; aimX biases left (-x) / right (+x).
     final timingNorm = (timingError / maxTimingWindow).clamp(-1.0, 1.0);
     final handSign = batterHandedness == BatterHandedness.right ? 1.0 : -1.0;
-    final sprayAngleDeg = handSign * timingNorm * maxSprayAngleDeg;
+    final sprayAngleDeg =
+        (handSign * timingNorm * maxSprayAngleDeg +
+                clampedAimX * directionalSprayBiasDeg)
+            .clamp(-maxSprayAngleDeg, maxSprayAngleDeg);
 
-    // Launch angle: reticle below ball (dz > 0) lifts the ball higher;
-    // reticle above ball (dz < 0) tops it downward into a grounder.
+    // Launch angle: reticle vertical offset + directional aimZ bias (fly ball vs grounder).
     final baseLaunchDeg = powerSwing ? 24.0 : 14.0;
     final verticalNorm = (dz / reticleRadius).clamp(-1.0, 1.0);
     final launchAngleDeg =
-        (baseLaunchDeg + verticalNorm * 42.0).clamp(-25.0, 70.0);
+        (baseLaunchDeg +
+                verticalNorm * 42.0 +
+                clampedAimZ * directionalLaunchBiasDeg)
+            .clamp(-25.0, 70.0);
 
     final minExitMph = powerSwing ? 50.0 : 45.0;
     final maxExitMph = powerSwing ? 112.0 : 96.0;
-    final exitVelocityMph = minExitMph + (maxExitMph - minExitMph) * contactQuality;
+    final exitVelocityMph =
+        minExitMph +
+        (maxExitMph - minExitMph) * contactQuality +
+        loadBonus * maxLoadExitVeloBonusMph;
 
     final isFoul = sprayAngleDeg.abs() > foulLineAngleDeg;
 
@@ -440,6 +638,9 @@ class AtBatController {
       sprayAngleDeg: sprayAngleDeg,
       launchAngleDeg: launchAngleDeg,
       exitVelocityMph: exitVelocityMph,
+      aimX: clampedAimX,
+      aimZ: clampedAimZ,
+      loadBonus: loadBonus,
     );
     _lastSwing = result;
 
@@ -485,6 +686,8 @@ class AtBatController {
     _activePitch = null;
     _pitchElapsedTime = 0.0;
     _playElapsedTime = 0.0;
+    _isLoaded = false;
+    _loadStartPitchTime = null;
     _phase = AtBatPhase.selectingPitch;
   }
 
@@ -498,11 +701,15 @@ class AtBatController {
     _pitchElapsedTime = 0.0;
     _playElapsedTime = 0.0;
     _lastSwing = null;
+    _isLoaded = false;
+    _loadStartPitchTime = null;
     _phase = AtBatPhase.selectingPitch;
     ball.launch(position: Vec3.zero, velocity: Vec3.zero);
   }
 
   void _resolveTakenPitch(PitchTrajectorySolution pitch) {
+    _isLoaded = false;
+    _loadStartPitchTime = null;
     final inZone = strikeZone.contains(
       pitch.targetPosition.x,
       pitch.targetPosition.z,

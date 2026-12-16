@@ -1,9 +1,11 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/sim/pitch_type.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Retro 16-bit broadcast Scorebug displaying Balls, Strikes, Outs, Inning/Runs,
-/// batted-ball Exit Velocity & Launch Angle metrics, and Hit Result banners
-/// (including Home Run callouts).
+/// Retro 32-bit beveled broadcast Scorebug displaying Balls, Strikes, Outs,
+/// Inning/Runs/Hits/HR, Hitter's Eye tell indicator, Exit Velocity & Launch
+/// Angle metrics, Home Run distance banner, and play-result callouts
+/// (Out, Base Hit, Overthrow, Home Run).
 class ScorebugOverlay extends StatelessWidget {
   const ScorebugOverlay({required this.game, super.key});
 
@@ -17,18 +19,30 @@ class ScorebugOverlay extends StatelessWidget {
         return SafeArea(
           child: Stack(
             children: [
-              // Top-left retro broadcast scorebug (B / S / O + Inning & Runs).
+              // Top-left 32-bit broadcast scorebug (B / S / O + Inning & Runs).
               Positioned(
                 top: 10,
-                left: 12,
+                left: 10,
                 child: _RetroScorebugCard(state: state),
               ),
 
-              // Top-right Statcast telemetry readout (Exit Velocity & Launch Angle).
+              // Top-right Statcast telemetry readout (Exit Velocity & Launch Angle)
+              // + live Hitter's Eye pitch-tell badge.
               Positioned(
                 top: 10,
-                right: 12,
-                child: _HitMetricsCard(state: state),
+                right: 10,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _HitMetricsCard(state: state),
+                    if (state.hittersEye.isVisible &&
+                        state.hittersEye.color != null) ...[
+                      const SizedBox(height: 6),
+                      _HittersEyeBadge(color: state.hittersEye.color!),
+                    ],
+                  ],
+                ),
               ),
 
               // Centered arcade Hit Result / Home Run Banner + Next Pitch button.
@@ -50,6 +64,52 @@ class ScorebugOverlay extends StatelessWidget {
   }
 }
 
+class _HittersEyeBadge extends StatelessWidget {
+  const _HittersEyeBadge({required this.color});
+
+  final HittersEyeColor color;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, swatch) = switch (color) {
+      HittersEyeColor.red => ('FASTBALL', const Color(0xFFFF3B3B)),
+      HittersEyeColor.blue => ('CURVEBALL', const Color(0xFF33A8FF)),
+      HittersEyeColor.yellow => ('SLIDER', const Color(0xFFFFE033)),
+      HittersEyeColor.green => ('CHANGEUP', const Color(0xFF2EE86C)),
+    };
+
+    return Container(
+      key: const Key('hitters_eye_badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xEC0D1624),
+        border: Border.all(color: swatch, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.only(right: 6),
+            decoration: BoxDecoration(shape: BoxShape.circle, color: swatch),
+          ),
+          Text(
+            "HITTER'S EYE: $label",
+            style: TextStyle(
+              color: swatch,
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.7,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _RetroScorebugCard extends StatelessWidget {
   const _RetroScorebugCard({required this.state});
 
@@ -59,16 +119,20 @@ class _RetroScorebugCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       key: const Key('retro_scorebug'),
-      width: 224,
+      width: 232,
       decoration: BoxDecoration(
-        color: const Color(0xE8101A28),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xEE1A283D), Color(0xF20B121E)],
+        ),
         border: Border.all(color: const Color(0xFFFFD84D), width: 2),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(5),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x99000000),
+            color: Color(0xAA000000),
             offset: Offset(2, 2),
-            blurRadius: 0,
+            blurRadius: 4,
           ),
         ],
       ),
@@ -78,23 +142,33 @@ class _RetroScorebugCard extends StatelessWidget {
           // Header strip.
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            color: const Color(0xFF1E3E66),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xFF234B7C), Color(0xFF163152)],
+              ),
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'DIAMOND CHAOS',
-                  style: TextStyle(
-                    color: Color(0xFFFFF2B2),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.0,
+                const Flexible(
+                  child: Text(
+                    'DIAMOND CHAOS',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFFFFF2B2),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.9,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 6),
                 Text(
-                  'INN ${state.inning}',
-                  style: const TextStyle(
-                    color: Color(0xFF8AE2FF),
+                  state.homeRunDerbyMode ? 'DERBY' : 'INN ${state.inning}',
+                  style: TextStyle(
+                    color: state.homeRunDerbyMode
+                        ? const Color(0xFFFFD84D)
+                        : const Color(0xFF8AE2FF),
                     fontSize: 10,
                     fontWeight: FontWeight.w900,
                   ),
@@ -136,7 +210,7 @@ class _RetroScorebugCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: const BoxDecoration(
-              color: Color(0xFF0B121C),
+              color: Color(0xFF0A111B),
               border: Border(top: BorderSide(color: Color(0xFF2F4462))),
             ),
             child: Row(
@@ -281,30 +355,51 @@ class _HitMetricsCard extends StatelessWidget {
 
     return Container(
       key: const Key('hit_metrics_card'),
-      width: 232,
+      width: 236,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: const Color(0xE8101A28),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xEE1A283D), Color(0xF20B121E)],
+        ),
         border: Border.all(
           color: state.isHomeRun
               ? const Color(0xFFFFD84D)
               : const Color(0xFF567399),
           width: 2,
         ),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            'BATTED BALL',
-            style: TextStyle(
-              color: Color(0xFF8AE2FF),
-              fontSize: 9,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.0,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Flexible(
+                child: Text(
+                  'BATTED BALL',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Color(0xFF8AE2FF),
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+              ),
+              Text(
+                'VIS ${state.batterVision}',
+                style: const TextStyle(
+                  color: Color(0xFF9EB3CC),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           _MetricRow(label: 'EXIT VELO', value: exitText),
@@ -370,10 +465,16 @@ class _ResultBannerCard extends StatelessWidget {
     final isHr = state.isHomeRun;
     return Container(
       key: const Key('hit_result_banner'),
-      constraints: const BoxConstraints(maxWidth: 360),
+      constraints: const BoxConstraints(maxWidth: 380),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       decoration: BoxDecoration(
-        color: isHr ? const Color(0xF23A1C00) : const Color(0xEB101B2B),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: isHr
+              ? const [Color(0xF5522800), Color(0xF52A1200)]
+              : const [Color(0xEE18283F), Color(0xF20B131F)],
+        ),
         border: Border.all(
           color: isHr ? const Color(0xFFFFD83B) : const Color(0xFF84C6FF),
           width: isHr ? 3 : 2,
@@ -383,7 +484,7 @@ class _ResultBannerCard extends StatelessWidget {
           BoxShadow(
             color: Color(0xBB000000),
             offset: Offset(3, 3),
-            blurRadius: 0,
+            blurRadius: 6,
           ),
         ],
       ),
@@ -395,9 +496,9 @@ class _ResultBannerCard extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(
               color: isHr ? const Color(0xFFFFE566) : const Color(0xFFFFFFFF),
-              fontSize: isHr ? 26 : 20,
+              fontSize: isHr ? 26 : 19,
               fontWeight: FontWeight.w900,
-              letterSpacing: 1.6,
+              letterSpacing: 1.4,
             ),
           ),
           if (state.resultDetail != null) ...[
