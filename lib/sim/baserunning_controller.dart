@@ -536,6 +536,17 @@ class BaserunningController {
     }
   }
 
+  /// Scores every currently active runner (including the batter on a live play),
+  /// used when a batted ball clears the outfield fence for a Home Run.
+  int scoreAllActiveRunners() {
+    var scored = 0;
+    for (final r in activeRunners) {
+      _scoreRunner(r);
+      scored++;
+    }
+    return scored;
+  }
+
   /// Finalizes a completed play, snapping settled runners onto their occupied
   /// bases as fresh [originBase] positions for the next at-bat.
   void finishPlay() {

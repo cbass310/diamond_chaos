@@ -1,15 +1,25 @@
+import 'dart:math' as math;
+
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/sim/game_controller.dart';
 import 'package:diamond_chaos/sim/pitch_type.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Retro 32-bit beveled broadcast Scorebug displaying Balls, Strikes, Outs,
-/// Inning/Runs/Hits/HR, a top-center live Broadcast Ticker with audio mute
-/// toggle, Hitter's Eye tell indicator, Exit Velocity & Launch Angle metrics,
-/// Home Run distance banner, and play-result callouts.
+/// Retro 32-bit beveled broadcast Scorebug displaying Away/Home scores, live
+/// Top/Bottom inning, live Base-Runner Diamond indicator, Balls/Strikes/Outs,
+/// a top-center Broadcast Ticker with audio mute toggle, Hitter's Eye tell
+/// indicator, Exit Velocity & Launch Angle metrics, and play-result callouts.
 class ScorebugOverlay extends StatelessWidget {
-  const ScorebugOverlay({required this.game, super.key});
+  const ScorebugOverlay({
+    required this.game,
+    this.onViewBoxScore,
+    super.key,
+  });
 
   final DiamondChaosGame game;
+
+  /// Optional callback invoked when the user taps `VIEW BOX SCORE` after the final out.
+  final VoidCallback? onViewBoxScore;
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +29,7 @@ class ScorebugOverlay extends StatelessWidget {
         return SafeArea(
           child: Stack(
             children: [
-              // Top-left 32-bit broadcast scorebug (B / S / O + Inning & Runs).
+              // Top-left 32-bit broadcast scorebug (Away/Home score, Inning, Bases, B/S/O).
               Positioned(
                 top: 10,
                 left: 10,
@@ -30,7 +40,7 @@ class ScorebugOverlay extends StatelessWidget {
               // docked clear of the strike zone.
               Positioned(
                 top: 10,
-                left: 250,
+                left: 254,
                 right: 254,
                 child: _BroadcastTickerBar(
                   ticker: state.broadcastTicker,
@@ -59,7 +69,7 @@ class ScorebugOverlay extends StatelessWidget {
                 ),
               ),
 
-              // Centered arcade Hit Result / Home Run Banner + Next Pitch button.
+              // Centered arcade Hit Result / Home Run / Final Ballgame Banner.
               if (state.resultBanner != null)
                 Align(
                   alignment: const Alignment(0.0, -0.35),
@@ -68,6 +78,7 @@ class ScorebugOverlay extends StatelessWidget {
                     onNextPitch: state.canAdvancePitch
                         ? game.advanceToNextPitch
                         : null,
+                    onViewBoxScore: state.isGameOver ? onViewBoxScore : null,
                   ),
                 ),
             ],
@@ -253,9 +264,16 @@ class _RetroScorebugCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isTop = state.halfInning == HalfInning.top;
+    final inningText = state.homeRunDerbyMode
+        ? 'DERBY'
+        : state.isGameOver
+        ? 'FINAL'
+        : '${isTop ? '▲' : '▼'} ${isTop ? 'TOP' : 'BOT'} ${state.inning}';
+
     return Container(
       key: const Key('retro_scorebug'),
-      width: 232,
+      width: 236,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
@@ -275,7 +293,7 @@ class _RetroScorebugCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Header strip.
+          // Header strip with live Top/Bot inning indicator.
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: const BoxDecoration(
@@ -292,17 +310,18 @@ class _RetroScorebugCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Color(0xFFFFF2B2),
-                      fontSize: 10,
+                      fontSize: 9.5,
                       fontWeight: FontWeight.w900,
-                      letterSpacing: 0.9,
+                      letterSpacing: 0.8,
                     ),
                   ),
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  state.homeRunDerbyMode ? 'DERBY' : 'INN ${state.inning}',
+                  inningText,
+                  key: const Key('scorebug_inning'),
                   style: TextStyle(
-                    color: state.homeRunDerbyMode
+                    color: state.homeRunDerbyMode || state.isGameOver
                         ? const Color(0xFFFFD84D)
                         : const Color(0xFF8AE2FF),
                     fontSize: 10,
@@ -313,9 +332,57 @@ class _RetroScorebugCard extends StatelessWidget {
             ),
           ),
 
+          // Away/Home Scoreboard + Live Base-Runner Diamond Indicator.
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: const BoxDecoration(
+              color: Color(0xFF0E1826),
+              border: Border(bottom: BorderSide(color: Color(0xFF2B415E))),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _TeamScoreRow(
+                        rowKey: const Key('scorebug_away_row'),
+                        scoreKey: const Key('scorebug_away_score'),
+                        abbr: state.awayTeamAbbr,
+                        score: state.awayScore,
+                        accentColor: Color(state.awayTeamColorHex),
+                        isBatting: !state.homeRunDerbyMode && isTop,
+                      ),
+                      const SizedBox(height: 3),
+                      _TeamScoreRow(
+                        rowKey: const Key('scorebug_home_row'),
+                        scoreKey: const Key('scorebug_home_score'),
+                        abbr: state.homeTeamAbbr,
+                        score: state.homeScore,
+                        accentColor: Color(state.homeTeamColorHex),
+                        isBatting: !state.homeRunDerbyMode && !isTop,
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  width: 1,
+                  height: 36,
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                  color: const Color(0xFF2F4462),
+                ),
+                _BaseRunnerDiamond(
+                  firstOccupied: state.runnerOnFirst,
+                  secondOccupied: state.runnerOnSecond,
+                  thirdOccupied: state.runnerOnThird,
+                ),
+              ],
+            ),
+          ),
+
           // B / S / O LED indicator rows.
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             child: Column(
               children: [
                 _CountDotRow(
@@ -324,14 +391,14 @@ class _RetroScorebugCard extends StatelessWidget {
                   maxDots: 3,
                   activeColor: const Color(0xFF39D95A),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 _CountDotRow(
                   label: 'S',
                   count: state.strikes,
                   maxDots: 2,
                   activeColor: const Color(0xFFFFC533),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 _CountDotRow(
                   label: 'O',
                   count: state.outs,
@@ -344,7 +411,7 @@ class _RetroScorebugCard extends StatelessWidget {
 
           // Runs / Hits / HR footer.
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
             decoration: const BoxDecoration(
               color: Color(0xFF0A111B),
               border: Border(top: BorderSide(color: Color(0xFF2F4462))),
@@ -363,6 +430,166 @@ class _RetroScorebugCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TeamScoreRow extends StatelessWidget {
+  const _TeamScoreRow({
+    required this.rowKey,
+    required this.scoreKey,
+    required this.abbr,
+    required this.score,
+    required this.accentColor,
+    required this.isBatting,
+  });
+
+  final Key rowKey;
+  final Key scoreKey;
+  final String abbr;
+  final int score;
+  final Color accentColor;
+  final bool isBatting;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      key: rowKey,
+      children: [
+        Container(
+          width: 4,
+          height: 14,
+          margin: const EdgeInsets.only(right: 6),
+          decoration: BoxDecoration(
+            color: accentColor,
+            borderRadius: BorderRadius.circular(1),
+          ),
+        ),
+        Flexible(
+          child: Text(
+            abbr,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isBatting
+                  ? const Color(0xFFFFF4C2)
+                  : const Color(0xFFB7CAE0),
+              fontSize: 11,
+              fontWeight: FontWeight.w900,
+              fontFamily: 'monospace',
+              letterSpacing: 0.6,
+            ),
+          ),
+        ),
+        if (isBatting)
+          Container(
+            width: 5,
+            height: 5,
+            margin: const EdgeInsets.only(left: 4),
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(0xFFFFD84D),
+            ),
+          ),
+        const Spacer(),
+        Text(
+          '$score',
+          key: scoreKey,
+          style: TextStyle(
+            color: isBatting ? const Color(0xFFFFE566) : Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'monospace',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BaseRunnerDiamond extends StatelessWidget {
+  const _BaseRunnerDiamond({
+    required this.firstOccupied,
+    required this.secondOccupied,
+    required this.thirdOccupied,
+  });
+
+  final bool firstOccupied;
+  final bool secondOccupied;
+  final bool thirdOccupied;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      key: const Key('base_runner_diamond'),
+      width: 54,
+      height: 36,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Second Base (top-center)
+          Positioned(
+            top: 2,
+            child: _DiamondBag(
+              key: const Key('diamond_base_2b'),
+              occupied: secondOccupied,
+            ),
+          ),
+          // Third Base (middle-left)
+          Positioned(
+            left: 5,
+            bottom: 4,
+            child: _DiamondBag(
+              key: const Key('diamond_base_3b'),
+              occupied: thirdOccupied,
+            ),
+          ),
+          // First Base (middle-right)
+          Positioned(
+            right: 5,
+            bottom: 4,
+            child: _DiamondBag(
+              key: const Key('diamond_base_1b'),
+              occupied: firstOccupied,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiamondBag extends StatelessWidget {
+  const _DiamondBag({required this.occupied, super.key});
+
+  final bool occupied;
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.rotate(
+      angle: math.pi / 4,
+      child: Container(
+        width: 11,
+        height: 11,
+        decoration: BoxDecoration(
+          color: occupied
+              ? const Color(0xFFFFD84D)
+              : const Color(0xFF1F2F45),
+          border: Border.all(
+            color: occupied
+                ? const Color(0xFFFFFFFF)
+                : const Color(0xFF536C8C),
+            width: 1.3,
+          ),
+          boxShadow: occupied
+              ? const [
+                  BoxShadow(
+                    color: Color(0xAAFFD84D),
+                    blurRadius: 4,
+                  ),
+                ]
+              : null,
+        ),
       ),
     );
   }
@@ -591,14 +818,16 @@ class _ResultBannerCard extends StatelessWidget {
   const _ResultBannerCard({
     required this.state,
     required this.onNextPitch,
+    this.onViewBoxScore,
   });
 
   final GameHudState state;
   final VoidCallback? onNextPitch;
+  final VoidCallback? onViewBoxScore;
 
   @override
   Widget build(BuildContext context) {
-    final isHr = state.isHomeRun;
+    final isHighlight = state.isHomeRun || state.isGameOver;
     return Container(
       key: const Key('hit_result_banner'),
       constraints: const BoxConstraints(maxWidth: 380),
@@ -607,13 +836,15 @@ class _ResultBannerCard extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: isHr
+          colors: isHighlight
               ? const [Color(0xF5522800), Color(0xF52A1200)]
               : const [Color(0xEE18283F), Color(0xF20B131F)],
         ),
         border: Border.all(
-          color: isHr ? const Color(0xFFFFD83B) : const Color(0xFF84C6FF),
-          width: isHr ? 3 : 2,
+          color: isHighlight
+              ? const Color(0xFFFFD83B)
+              : const Color(0xFF84C6FF),
+          width: isHighlight ? 3 : 2,
         ),
         borderRadius: BorderRadius.circular(6),
         boxShadow: const [
@@ -631,8 +862,10 @@ class _ResultBannerCard extends StatelessWidget {
             state.resultBanner!,
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: isHr ? const Color(0xFFFFE566) : const Color(0xFFFFFFFF),
-              fontSize: isHr ? 26 : 19,
+              color: isHighlight
+                  ? const Color(0xFFFFE566)
+                  : const Color(0xFFFFFFFF),
+              fontSize: isHighlight ? 24 : 19,
               fontWeight: FontWeight.w900,
               letterSpacing: 1.4,
             ),
@@ -664,6 +897,24 @@ class _ResultBannerCard extends StatelessWidget {
               ),
               child: const Text(
                 'NEXT PITCH [ENTER]',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+          if (onViewBoxScore != null) ...[
+            const SizedBox(height: 8),
+            ElevatedButton(
+              key: const Key('view_box_score_button'),
+              onPressed: onViewBoxScore,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD99B00),
+                foregroundColor: const Color(0xFF0A1320),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'VIEW BOX SCORE',
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
               ),
             ),

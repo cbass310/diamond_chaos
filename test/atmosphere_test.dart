@@ -5,6 +5,7 @@ import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/commentary_engine.dart';
 import 'package:diamond_chaos/sim/fielding_controller.dart';
+import 'package:diamond_chaos/sim/game_controller.dart';
 import 'package:diamond_chaos/ui/scorebug_overlay.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -425,8 +426,9 @@ void main() {
       expect(spyAudio.glovePops, greaterThanOrEqualTo(9));
       expect(spyAudio.umpireStingers.where((isK) => isK).length, equals(3));
       expect(spyAudio.organRiffs, equals(1));
-      expect(game.inning, equals(2));
-      expect(game.broadcastTicker, contains('2'));
+      expect(game.inning, equals(1));
+      expect(game.halfInning, equals(HalfInning.bottom));
+      expect(game.broadcastTicker, contains('bottom'));
     });
 
     test('Home Run triggers crowd roar and moonshot commentary', () {

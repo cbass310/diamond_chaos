@@ -22,6 +22,8 @@ class PreGameScreen extends StatefulWidget {
     this.initialHomeIndex = 1,
     this.initialBallparkIndex = 0,
     this.onBack,
+    this.onPlayGame,
+    this.onSimGameComplete,
     this.simSeed,
     super.key,
   });
@@ -30,6 +32,14 @@ class PreGameScreen extends StatefulWidget {
   final int initialHomeIndex;
   final int initialBallparkIndex;
   final VoidCallback? onBack;
+
+  /// Optional navigation hook invoked when tapping `PLAY BALL`.
+  final void Function(Team awayTeam, Team homeTeam, BallparkConfig ballpark)?
+  onPlayGame;
+
+  /// Optional navigation hook invoked when `SIM GAME` completes.
+  final void Function(GameController completedGame, BallparkConfig ballpark)?
+  onSimGameComplete;
 
   /// Optional deterministic seed for Sim Game (useful in tests).
   final int? simSeed;
@@ -107,23 +117,33 @@ class _PreGameScreenState extends State<PreGameScreen> {
       seed: widget.simSeed,
     );
 
+    if (widget.onSimGameComplete != null) {
+      widget.onSimGameComplete!(completed, _ballpark);
+      return;
+    }
+
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PostGameScreen(
+        builder: (postContext) => PostGameScreen(
           gameController: completed,
           ballpark: _ballpark,
-          onRematch: () => _launchMatchFrom(context),
-          onBackToMatchup: () => Navigator.of(context).popUntil((r) => r.isFirst),
+          onRematch: () => _launchMatchFrom(postContext, replace: true),
+          onBackToMatchup: () =>
+              Navigator.of(postContext).popUntil((r) => r.isFirst),
         ),
       ),
     );
   }
 
   void _handlePlay() {
+    if (widget.onPlayGame != null) {
+      widget.onPlayGame!(_awayTeam, _homeTeam, _ballpark);
+      return;
+    }
     _launchMatchFrom(context);
   }
 
-  void _launchMatchFrom(BuildContext navContext) {
+  void _launchMatchFrom(BuildContext navContext, {bool replace = false}) {
     final gc = GameController(awayTeam: _awayTeam, homeTeam: _homeTeam);
     final leadBatter = gc.currentBatter;
     final liveGame = DiamondChaosGame(
@@ -135,11 +155,14 @@ class _PreGameScreenState extends State<PreGameScreen> {
       ),
     );
 
-    Navigator.of(navContext).push(
-      MaterialPageRoute<void>(
-        builder: (_) => GameScreen(game: liveGame),
-      ),
+    final route = MaterialPageRoute<void>(
+      builder: (_) => GameScreen(game: liveGame),
     );
+    if (replace) {
+      Navigator.of(navContext).pushReplacement(route);
+    } else {
+      Navigator.of(navContext).push(route);
+    }
   }
 
   @override

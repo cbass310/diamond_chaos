@@ -1,5 +1,9 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/sim/at_bat_controller.dart';
+import 'package:diamond_chaos/sim/ballpark_config.dart';
+import 'package:diamond_chaos/sim/game_controller.dart';
 import 'package:diamond_chaos/ui/game_screen.dart';
+import 'package:diamond_chaos/ui/post_game_screen.dart';
 import 'package:diamond_chaos/ui/pre_game_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,25 +11,179 @@ void main() {
   runApp(const DiamondChaosApp());
 }
 
-/// Root widget for Diamond Chaos.
-///
-/// Launches the Bitball-inspired [PreGameScreen] matchup selector by default,
-/// or jumps straight into [GameScreen] when a pre-configured [game] is supplied.
-class DiamondChaosApp extends StatelessWidget {
-  const DiamondChaosApp({this.game, super.key});
+/// Signature for creating a playable 9-inning [DiamondChaosGame] from matchup selections.
+typedef ExhibitionGameFactory =
+    DiamondChaosGame Function(
+      Team awayTeam,
+      Team homeTeam,
+      BallparkConfig ballpark,
+    );
 
-  /// Optional pre-configured [DiamondChaosGame] instance.
+/// Root widget for Diamond Chaos orchestrating the complete Phase 2 exhibition
+/// navigation flow:
+/// **Pre-Game Matchup → 9-Inning Game → Post-Game Box Score → Rematch / Matchup**.
+class DiamondChaosApp extends StatefulWidget {
+  const DiamondChaosApp({
+    this.game,
+    this.gameFactory,
+    this.simSeed,
+    super.key,
+  });
+
+  /// Optional pre-configured [DiamondChaosGame] instance to launch directly into gameplay.
   final DiamondChaosGame? game;
+
+  /// Optional custom factory for constructing each 9-inning [DiamondChaosGame]
+  /// (used for deterministic integration testing or custom presets).
+  final ExhibitionGameFactory? gameFactory;
+
+  /// Optional deterministic seed forwarded to [PreGameScreen] `SIM GAME`.
+  final int? simSeed;
+
+  @override
+  State<DiamondChaosApp> createState() => _DiamondChaosAppState();
+}
+
+class _DiamondChaosAppState extends State<DiamondChaosApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
+  DiamondChaosGame _createExhibitionGame(
+    Team awayTeam,
+    Team homeTeam,
+    BallparkConfig ballpark,
+  ) {
+    final customFactory = widget.gameFactory;
+    if (customFactory != null) {
+      return customFactory(awayTeam, homeTeam, ballpark);
+    }
+
+    final gameController = GameController(
+      awayTeam: awayTeam,
+      homeTeam: homeTeam,
+    );
+    final leadBatter = gameController.currentBatter;
+    return DiamondChaosGame(
+      ballparkConfig: ballpark,
+      gameController: gameController,
+      controller: AtBatController(
+        batterHandedness: leadBatter.bats,
+        batterVision: leadBatter.vision,
+      ),
+    );
+  }
+
+  Widget _buildPreGameScreen() {
+    return PreGameScreen(
+      simSeed: widget.simSeed,
+      onPlayGame: (away, home, ballpark) => _openExhibitionGame(
+        awayTeam: away,
+        homeTeam: home,
+        ballpark: ballpark,
+      ),
+      onSimGameComplete: (completed, ballpark) => _openPostGame(
+        completedGame: completed,
+        ballpark: ballpark,
+      ),
+    );
+  }
+
+  void _openExhibitionGame({
+    required Team awayTeam,
+    required Team homeTeam,
+    required BallparkConfig ballpark,
+    bool replace = false,
+  }) {
+    final nav = _navigatorKey.currentState;
+    if (nav == null) {
+      return;
+    }
+
+    final liveGame = _createExhibitionGame(awayTeam, homeTeam, ballpark);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => GameScreen(
+        game: liveGame,
+        onGameComplete: (completed, park) => _openPostGame(
+          completedGame: completed,
+          ballpark: park,
+          replace: true,
+        ),
+      ),
+    );
+
+    if (replace) {
+      nav.pushReplacement(route);
+    } else {
+      nav.push(route);
+    }
+  }
+
+  void _openPostGame({
+    required GameController completedGame,
+    required BallparkConfig ballpark,
+    bool replace = false,
+  }) {
+    final nav = _navigatorKey.currentState;
+    if (nav == null) {
+      return;
+    }
+
+    final route = MaterialPageRoute<void>(
+      builder: (_) => PostGameScreen(
+        gameController: completedGame,
+        ballpark: ballpark,
+        onRematch: () => _openExhibitionGame(
+          awayTeam: completedGame.awayTeam,
+          homeTeam: completedGame.homeTeam,
+          ballpark: ballpark,
+          replace: true,
+        ),
+        onBackToMatchup: _returnToMatchup,
+      ),
+    );
+
+    if (replace) {
+      nav.pushReplacement(route);
+    } else {
+      nav.push(route);
+    }
+  }
+
+  void _returnToMatchup() {
+    final nav = _navigatorKey.currentState;
+    if (nav == null) {
+      return;
+    }
+
+    if (widget.game == null && nav.canPop()) {
+      nav.popUntil((route) => route.isFirst);
+    } else {
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => _buildPreGameScreen()),
+        (route) => false,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final initialGame = widget.game;
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Diamond Chaos',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: const Color(0xFF0A1422),
       ),
-      home: game != null ? GameScreen(game: game) : const PreGameScreen(),
+      home: initialGame != null
+          ? GameScreen(
+              game: initialGame,
+              onGameComplete: (completed, park) => _openPostGame(
+                completedGame: completed,
+                ballpark: park,
+                replace: true,
+              ),
+            )
+          : _buildPreGameScreen(),
     );
   }
 }

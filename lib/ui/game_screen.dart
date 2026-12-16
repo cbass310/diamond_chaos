@@ -1,6 +1,7 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
-import 'package:diamond_chaos/sim/baserunning_controller.dart';
+import 'package:diamond_chaos/sim/ballpark_config.dart';
+import 'package:diamond_chaos/sim/game_controller.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'batting_controls_overlay.dart';
 import 'fielding_overlay.dart';
 import 'pitch_selector_overlay.dart';
+import 'post_game_screen.dart';
 import 'scorebug_overlay.dart';
 
 /// Hosts the [GameWidget] for [DiamondChaosGame] with full keyboard controls:
@@ -20,10 +22,22 @@ import 'scorebug_overlay.dart';
 /// - `Space` / `Shift`: Contact / Power swing (supports Load-and-Fire)
 /// - `Enter` / `P`: throw pitch or advance from dead ball
 class GameScreen extends StatefulWidget {
-  const GameScreen({this.game, super.key});
+  const GameScreen({
+    this.game,
+    this.onGameComplete,
+    this.autoNavigateOnGameOver = true,
+    super.key,
+  });
 
   /// Optional pre-constructed game instance (useful for tests or custom parks).
   final DiamondChaosGame? game;
+
+  /// Callback invoked when the 9-inning (or extra-inning) game finishes.
+  final void Function(GameController gameController, BallparkConfig ballpark)?
+  onGameComplete;
+
+  /// Whether to automatically navigate to [PostGameScreen] upon final out/walk-off.
+  final bool autoNavigateOnGameOver;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -31,6 +45,7 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> {
   late final DiamondChaosGame _game;
+  bool _didNavigateToPostGame = false;
 
   static const double _keyboardReticleStepFt = 0.20;
 
@@ -38,13 +53,72 @@ class _GameScreenState extends State<GameScreen> {
   void initState() {
     super.initState();
     _game = widget.game ?? DiamondChaosGame();
+    _game.hudState.addListener(_onHudStateChanged);
     HardwareKeyboard.instance.addHandler(_handleHardwareKeyEvent);
   }
 
   @override
   void dispose() {
+    _game.hudState.removeListener(_onHudStateChanged);
     HardwareKeyboard.instance.removeHandler(_handleHardwareKeyEvent);
     super.dispose();
+  }
+
+  void _onHudStateChanged() {
+    if (!widget.autoNavigateOnGameOver ||
+        _didNavigateToPostGame ||
+        !_game.hudState.value.isGameOver) {
+      return;
+    }
+    _didNavigateToPostGame = true;
+    Future<void>.microtask(() {
+      if (!mounted) {
+        return;
+      }
+      _openPostGame();
+    });
+  }
+
+  void _openPostGame() {
+    final handler = widget.onGameComplete;
+    if (handler != null) {
+      handler(_game.gameController, _game.ballparkConfig);
+      return;
+    }
+
+    final awayTeam = _game.gameController.awayTeam;
+    final homeTeam = _game.gameController.homeTeam;
+    final ballpark = _game.ballparkConfig;
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (postContext) => PostGameScreen(
+          gameController: _game.gameController,
+          ballpark: ballpark,
+          onRematch: () {
+            final rematchController = GameController(
+              awayTeam: awayTeam,
+              homeTeam: homeTeam,
+            );
+            final rematchGame = DiamondChaosGame(
+              ballparkConfig: ballpark,
+              gameController: rematchController,
+              controller: AtBatController(
+                batterHandedness: rematchController.currentBatter.bats,
+                batterVision: rematchController.currentBatter.vision,
+              ),
+            );
+            Navigator.of(postContext).pushReplacement(
+              MaterialPageRoute<void>(
+                builder: (_) => GameScreen(game: rematchGame),
+              ),
+            );
+          },
+          onBackToMatchup: () =>
+              Navigator.of(postContext).popUntil((r) => r.isFirst),
+        ),
+      ),
+    );
   }
 
   bool _handleHardwareKeyEvent(KeyEvent event) {
@@ -229,8 +303,10 @@ class _GameScreenState extends State<GameScreen> {
               PitchSelectorOverlay(game: game),
           DiamondChaosGame.fieldingOverlay: (context, game) =>
               FieldingOverlay(game: game),
-          DiamondChaosGame.scorebugOverlay: (context, game) =>
-              ScorebugOverlay(game: game),
+          DiamondChaosGame.scorebugOverlay: (context, game) => ScorebugOverlay(
+            game: game,
+            onViewBoxScore: _openPostGame,
+          ),
         },
       ),
     );
