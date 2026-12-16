@@ -4,9 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 /// Bottom-center MVP Fielding HUD overlay providing:
 /// - **Assisted Fielding** toggle (`ON`/`OFF`)
-/// - On-screen **Hold-to-Throw Accuracy Meter** (weak underthrow, crisp green
-///   laser zone `0.55..0.80`, wild red overthrow `> 0.80`) + **HOLD TO THROW [E]**
-///   button when a fielder scoops a ball in play!
+/// - **Base-Target Throw Buttons** (`1B [1]`, `2B [2]`, `3B [3]`, `HOME [4]`)
+/// - Automatic **Cutoff Relay** indicator badge on deep outfield throws
+/// - On-screen **Hold-to-Throw Accuracy Meter** + **HOLD THROW [E]** button
 class FieldingOverlay extends StatelessWidget {
   const FieldingOverlay({required this.game, super.key});
 
@@ -19,6 +19,7 @@ class FieldingOverlay extends StatelessWidget {
       builder: (context, state, _) {
         final showThrow = state.showThrowMeter;
         final canCharge = state.fieldingPhase == FieldingPhase.chargingThrow;
+        final targetLabel = state.targetThrowBase.label;
 
         return SafeArea(
           child: Align(
@@ -27,7 +28,7 @@ class FieldingOverlay extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 10),
               child: Container(
                 key: const Key('fielding_overlay_panel'),
-                width: 224,
+                width: 236,
                 padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
@@ -54,18 +55,22 @@ class FieldingOverlay extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Assisted Fielding toggle row.
+                    // Header + Assisted Fielding toggle row.
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Flexible(
                           child: Text(
-                            state.ballHolderLabel != null
-                                ? 'DEF: ${state.ballHolderLabel}'
-                                : 'FIELDING',
+                            state.isRelayActive
+                                ? 'RELAY: ${state.cutoffFielderLabel ?? "CUT"}'
+                                : (state.ballHolderLabel != null
+                                      ? 'DEF: ${state.ballHolderLabel}'
+                                      : 'FIELDING'),
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFF8AE2FF),
+                            style: TextStyle(
+                              color: state.isRelayActive
+                                  ? const Color(0xFFFFE566)
+                                  : const Color(0xFF8AE2FF),
                               fontSize: 9,
                               fontWeight: FontWeight.w900,
                               letterSpacing: 0.7,
@@ -101,6 +106,52 @@ class FieldingOverlay extends StatelessWidget {
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+
+                    // Base-target throw selector row (1B / 2B / 3B / HOME).
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _BaseTargetButton(
+                            buttonKey: const Key('throw_target_1B'),
+                            label: '1B',
+                            hotkey: '1',
+                            selected: state.targetThrowBase == Base.first,
+                            onTap: () => game.selectThrowTarget(Base.first),
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Expanded(
+                          child: _BaseTargetButton(
+                            buttonKey: const Key('throw_target_2B'),
+                            label: '2B',
+                            hotkey: '2',
+                            selected: state.targetThrowBase == Base.second,
+                            onTap: () => game.selectThrowTarget(Base.second),
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Expanded(
+                          child: _BaseTargetButton(
+                            buttonKey: const Key('throw_target_3B'),
+                            label: '3B',
+                            hotkey: '3',
+                            selected: state.targetThrowBase == Base.third,
+                            onTap: () => game.selectThrowTarget(Base.third),
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Expanded(
+                          child: _BaseTargetButton(
+                            buttonKey: const Key('throw_target_HOME'),
+                            label: 'HM',
+                            hotkey: '4',
+                            selected: state.targetThrowBase == Base.home,
+                            onTap: () => game.selectThrowTarget(Base.home),
                           ),
                         ),
                       ],
@@ -141,14 +192,16 @@ class FieldingOverlay extends StatelessWidget {
                             state.isChargingThrow
                                 ? 'RELEASE IN GREEN!'
                                 : (canCharge
-                                      ? 'HOLD THROW TO 1B [E]'
-                                      : 'THROW IN FLIGHT'),
+                                      ? 'THROW TO $targetLabel [E]'
+                                      : (state.isRelayActive
+                                            ? 'RELAYING TO $targetLabel'
+                                            : 'THROW IN FLIGHT')),
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 9,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 0.6,
+                              letterSpacing: 0.5,
                             ),
                           ),
                         ),
@@ -161,6 +214,52 @@ class FieldingOverlay extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _BaseTargetButton extends StatelessWidget {
+  const _BaseTargetButton({
+    required this.buttonKey,
+    required this.label,
+    required this.hotkey,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final String label;
+  final String hotkey;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: buttonKey,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF23538A) : const Color(0xFF142030),
+          border: Border.all(
+            color: selected ? const Color(0xFFFFD84D) : const Color(0xFF3C5472),
+            width: selected ? 1.6 : 1.0,
+          ),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: Text(
+          '$label[$hotkey]',
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: selected ? const Color(0xFFFFF4C2) : const Color(0xFFBDD0E6),
+            fontSize: 8,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'monospace',
+          ),
+        ),
+      ),
     );
   }
 }
@@ -180,7 +279,9 @@ class _ThrowAccuracyMeterBar extends StatelessWidget {
           final w = constraints.maxWidth;
           final greenLeft = w * FieldingController.greenZoneMin;
           final greenWidth =
-              w * (FieldingController.greenZoneMax - FieldingController.greenZoneMin);
+              w *
+              (FieldingController.greenZoneMax -
+                  FieldingController.greenZoneMin);
           final redLeft = w * FieldingController.greenZoneMax;
           final redWidth = w * (1.0 - FieldingController.greenZoneMax);
           final fillW = (value.clamp(0.0, 1.0) * w).clamp(0.0, w);
@@ -189,9 +290,7 @@ class _ThrowAccuracyMeterBar extends StatelessWidget {
             borderRadius: BorderRadius.circular(2),
             child: Stack(
               children: [
-                // Base weak/underthrow zone (0.0 .. 0.55).
                 Container(color: const Color(0xFF4A5568)),
-                // Green laser sweet spot (0.55 .. 0.80).
                 Positioned(
                   left: greenLeft,
                   width: greenWidth,
@@ -199,7 +298,6 @@ class _ThrowAccuracyMeterBar extends StatelessWidget {
                   bottom: 0,
                   child: Container(color: const Color(0xFF28B852)),
                 ),
-                // Red overthrow danger zone (0.80 .. 1.0).
                 Positioned(
                   left: redLeft,
                   width: redWidth,
@@ -207,17 +305,13 @@ class _ThrowAccuracyMeterBar extends StatelessWidget {
                   bottom: 0,
                   child: Container(color: const Color(0xFFD63232)),
                 ),
-                // Active charge fill bar.
                 Positioned(
                   left: 0,
                   width: fillW,
                   top: 0,
                   bottom: 0,
-                  child: Container(
-                    color: const Color(0xAAFFFFFF),
-                  ),
+                  child: Container(color: const Color(0xAAFFFFFF)),
                 ),
-                // Crisp outer border.
                 Positioned.fill(
                   child: Container(
                     decoration: BoxDecoration(

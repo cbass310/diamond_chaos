@@ -43,6 +43,7 @@ class BallparkRenderer extends PositionComponent {
 
   ui.Picture? _cachedPicture;
   Vector2? _cachedSize;
+  double? _cachedCameraBlend;
   int _cacheBuildCount = 0;
 
   BallparkConfig get config => _config;
@@ -92,6 +93,7 @@ class BallparkRenderer extends PositionComponent {
     _cachedPicture?.dispose();
     _cachedPicture = null;
     _cachedSize = null;
+    _cachedCameraBlend = null;
   }
 
   @override
@@ -114,7 +116,11 @@ class BallparkRenderer extends PositionComponent {
       return;
     }
 
-    if (_cachedPicture == null || _cachedSize != size) {
+    final cameraChanged =
+        _cachedCameraBlend == null ||
+        (projection.cameraBlend - _cachedCameraBlend!).abs() > 1e-4;
+
+    if (_cachedPicture == null || _cachedSize != size || cameraChanged) {
       projection.updateViewport(size);
       _rebuildPictureCache();
     }
@@ -149,6 +155,7 @@ class BallparkRenderer extends PositionComponent {
 
     _cachedPicture = recorder.endRecording();
     _cachedSize = size.clone();
+    _cachedCameraBlend = projection.cameraBlend;
     _cacheBuildCount++;
   }
 

@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 import 'package:diamond_chaos/sim/vec3.dart';
 import 'package:flame/components.dart';
 
-/// 2.5D pinhole perspective projection from a behind-the-catcher camera.
+/// 2.5D pinhole perspective projection with smooth camera interpolation
+/// between the behind-the-catcher batting view (`cameraBlend == 0.0`) and a
+/// high broadcast fielding view (`cameraBlend == 1.0`) when `ballInPlay` is active.
 ///
 /// Maps 3D world coordinates in **feet** (`x` left/right from home plate,
 /// `y` distance toward center field with pitcher's mound at `60.5`,
@@ -13,41 +15,117 @@ import 'package:flame/components.dart';
 class FieldProjection {
   FieldProjection({
     required Vector2 viewportSize,
-    this.cameraY = -24.0,
-    this.cameraZ = 18.0,
-    this.horizonFraction = 0.28,
+    double cameraY = -24.0,
+    double cameraZ = 18.0,
+    double horizonFraction = 0.28,
+    this.fieldingCameraY = -62.0,
+    this.fieldingCameraZ = 54.0,
+    this.fieldingHorizonFraction = 0.16,
+    this.fieldingFocalScale = 0.94,
+    this.cameraTransitionSpeed = 4.2,
     this.minDepth = 1.0,
   }) : assert(cameraY < 0.0, 'cameraY must sit behind home plate (< 0)'),
        assert(cameraZ > 0.0, 'cameraZ must sit above ground (> 0)'),
        assert(minDepth > 0.0, 'minDepth must be positive'),
+       battingCameraY = cameraY,
+       battingCameraZ = cameraZ,
+       battingHorizonFraction = horizonFraction,
        _viewportSize = viewportSize.clone();
 
-  /// Camera distance behind home plate in feet (negative `y`).
-  final double cameraY;
+  /// Behind-the-catcher batting camera coordinates (feet) and horizon fraction.
+  final double battingCameraY;
+  final double battingCameraZ;
+  final double battingHorizonFraction;
 
-  /// Camera elevation above ground level in feet.
-  final double cameraZ;
+  /// High broadcast fielding camera coordinates (feet), horizon fraction, and focal scale.
+  final double fieldingCameraY;
+  final double fieldingCameraZ;
+  final double fieldingHorizonFraction;
+  final double fieldingFocalScale;
 
-  /// Vertical fraction of viewport height (`0..1`) where the horizon sits.
-  final double horizonFraction;
+  /// Exponential damping speed for smooth batting <-> broadcast camera transitions.
+  final double cameraTransitionSpeed;
 
   /// Minimum clamped depth in feet to prevent division-by-zero near the camera.
   final double minDepth;
 
   Vector2 _viewportSize;
+  double _cameraBlend = 0.0;
+  double _targetCameraBlend = 0.0;
 
   /// Current viewport size in logical pixels.
   Vector2 get viewportSize => _viewportSize.clone();
+
+  /// Current camera interpolation factor (`0.0` = batting, `1.0` = high broadcast fielding).
+  double get cameraBlend => _cameraBlend;
+
+  /// Target camera interpolation factor (`0.0` = batting, `1.0` = high broadcast fielding).
+  double get targetCameraBlend => _targetCameraBlend;
+
+  /// Smoothstep-eased blend weight for silky camera motion.
+  double get _easedBlend =>
+      _cameraBlend * _cameraBlend * (3.0 - 2.0 * _cameraBlend);
+
+  /// Active interpolated camera `y` distance behind home plate (feet).
+  double get cameraY =>
+      _lerp(battingCameraY, fieldingCameraY, _easedBlend);
+
+  /// Active interpolated camera `z` elevation above ground (feet).
+  double get cameraZ =>
+      _lerp(battingCameraZ, fieldingCameraZ, _easedBlend);
+
+  /// Active interpolated vertical horizon fraction (`0..1`).
+  double get horizonFraction =>
+      _lerp(battingHorizonFraction, fieldingHorizonFraction, _easedBlend);
+
+  /// Sets whether the camera should smoothly transition to the high broadcast
+  /// fielding view (`true`) or return to the behind-the-catcher batting view (`false`).
+  void setFieldingView(bool active) {
+    _targetCameraBlend = active ? 1.0 : 0.0;
+  }
+
+  /// Immediately snaps the camera blend (`0.0` batting .. `1.0` fielding).
+  void setCameraBlendImmediate(double blend) {
+    final clamped = blend.clamp(0.0, 1.0);
+    _cameraBlend = clamped;
+    _targetCameraBlend = clamped;
+  }
+
+  /// Smoothly interpolates [cameraBlend] toward [targetCameraBlend] over [dt] seconds.
+  ///
+  /// Returns `true` if the camera moved this frame (so cached renderers can refresh).
+  bool updateCamera(double dt) {
+    if (dt <= 0.0) {
+      return false;
+    }
+    final diff = _targetCameraBlend - _cameraBlend;
+    if (diff.abs() <= 1e-4) {
+      if (_cameraBlend != _targetCameraBlend) {
+        _cameraBlend = _targetCameraBlend;
+        return true;
+      }
+      return false;
+    }
+
+    final alpha = 1.0 - math.exp(-cameraTransitionSpeed * dt);
+    _cameraBlend = (_cameraBlend + diff * alpha).clamp(0.0, 1.0);
+    if ((_targetCameraBlend - _cameraBlend).abs() <= 1e-4) {
+      _cameraBlend = _targetCameraBlend;
+    }
+    return true;
+  }
 
   /// Updates the projection viewport dimensions when the game resizes.
   void updateViewport(Vector2 size) {
     _viewportSize = size.clone();
   }
 
-  /// Perspective focal length in pixels, scaled so both foul poles fit cleanly
-  /// across landscape and portrait viewports.
-  double get focalLength =>
-      math.min(_viewportSize.x * 0.48, _viewportSize.y * 0.90);
+  /// Perspective focal length in pixels, scaled smoothly between batting and
+  /// high broadcast fielding views.
+  double get focalLength {
+    final baseFocal = math.min(_viewportSize.x * 0.48, _viewportSize.y * 0.90);
+    return baseFocal * _lerp(1.0, fieldingFocalScale, _easedBlend);
+  }
 
   /// Screen `y` coordinate of the vanishing horizon line in pixels.
   double get horizonY => _viewportSize.y * horizonFraction;
@@ -59,9 +137,6 @@ class FieldProjection {
   bool isInFrontOfCamera(double y) => depthOf(y) > minDepth;
 
   /// Returns perspective scale in **pixels per foot** at world depth [y].
-  ///
-  /// Closer objects (smaller `y`) yield larger positive scale; farther objects
-  /// toward center field (larger `y`) shrink smoothly toward zero.
   double scaleAt(double y) {
     final depth = math.max(depthOf(y), minDepth);
     return focalLength / depth;
@@ -118,4 +193,6 @@ class FieldProjection {
     final worldX = (screenPoint.x - _viewportSize.x * 0.5) / scale;
     return Vec3(worldX, worldY, 0.0);
   }
+
+  static double _lerp(double a, double b, double t) => a + (b - a) * t;
 }

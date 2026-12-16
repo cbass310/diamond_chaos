@@ -1,5 +1,6 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
+import 'package:diamond_chaos/sim/baserunning_controller.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,9 +10,15 @@ import 'fielding_overlay.dart';
 import 'pitch_selector_overlay.dart';
 import 'scorebug_overlay.dart';
 
-/// Hosts the [GameWidget] for [DiamondChaosGame] with keyboard controls
-/// (directional aim, pitch selection, Load-and-Fire swing, Hold-to-Throw `[E]`)
-/// and the four 32-bit broadcast HUD overlays.
+/// Hosts the [GameWidget] for [DiamondChaosGame] with full keyboard controls:
+/// - `WASD` / `Arrows`: directional batting reticle (or manual fielder control)
+/// - `1–4`: pitch selection during `selectingPitch`, OR base-target throw
+///   selection (`1B`/`2B`/`3B`/`Home`) during `ballInPlay`
+/// - `I`/`J`/`L`/`M`: diamond base-target throw hotkeys (`2B`/`3B`/`1B`/`Home`)
+/// - `E`: Hold-to-Throw Accuracy Meter (press to charge, release to fire)
+/// - `R` / `Q`: advance / retreat baserunners
+/// - `Space` / `Shift`: Contact / Power swing (supports Load-and-Fire)
+/// - `Enter` / `P`: throw pitch or advance from dead ball
 class GameScreen extends StatefulWidget {
   const GameScreen({this.game, super.key});
 
@@ -43,7 +50,7 @@ class _GameScreenState extends State<GameScreen> {
   bool _handleHardwareKeyEvent(KeyEvent event) {
     final key = event.logicalKey;
 
-    // Hold-to-Throw [E]: KeyDown charges meter, KeyUp releases throw to 1st base!
+    // Hold-to-Throw [E]: KeyDown charges meter, KeyUp releases throw to selected base!
     if (key == LogicalKeyboardKey.keyE) {
       if (event is KeyDownEvent) {
         _game.beginFieldingThrowCharge();
@@ -95,26 +102,72 @@ class _GameScreenState extends State<GameScreen> {
       return true;
     }
 
-    // Ignore key-repeat for discrete actions (pitching / swinging).
+    // Ignore key-repeat for discrete actions.
     if (event is KeyRepeatEvent) {
       return false;
     }
 
-    // Pitch selection shortcuts [1-4].
+    final isFieldingActive = _game.controller.phase == AtBatPhase.ballInPlay;
+
+    // Keys [1-4]: target throw base during ballInPlay, or pitch selection otherwise.
     if (key == LogicalKeyboardKey.digit1) {
-      _game.selectPitch(PitchType.fourSeamFastball);
+      if (isFieldingActive) {
+        _game.selectThrowTarget(Base.first);
+      } else {
+        _game.selectPitch(PitchType.fourSeamFastball);
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.digit2) {
-      _game.selectPitch(PitchType.curveball);
+      if (isFieldingActive) {
+        _game.selectThrowTarget(Base.second);
+      } else {
+        _game.selectPitch(PitchType.curveball);
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.digit3) {
-      _game.selectPitch(PitchType.slider);
+      if (isFieldingActive) {
+        _game.selectThrowTarget(Base.third);
+      } else {
+        _game.selectPitch(PitchType.slider);
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.digit4) {
-      _game.selectPitch(PitchType.changeup);
+      if (isFieldingActive) {
+        _game.selectThrowTarget(Base.home);
+      } else {
+        _game.selectPitch(PitchType.changeup);
+      }
+      return true;
+    }
+
+    // Diamond hotkeys for base-target throws: L = 1B, I = 2B, J = 3B, M = Home.
+    if (key == LogicalKeyboardKey.keyL) {
+      _game.selectThrowTarget(Base.first);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyI) {
+      _game.selectThrowTarget(Base.second);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyJ) {
+      _game.selectThrowTarget(Base.third);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      _game.selectThrowTarget(Base.home);
+      return true;
+    }
+
+    // Baserunning advance [R] / retreat [Q].
+    if (key == LogicalKeyboardKey.keyR && isFieldingActive) {
+      _game.advanceBaserunners();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyQ && isFieldingActive) {
+      _game.retreatBaserunners();
       return true;
     }
 
