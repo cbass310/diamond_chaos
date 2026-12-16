@@ -3,9 +3,9 @@ import 'package:diamond_chaos/sim/pitch_type.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Retro 32-bit beveled broadcast Scorebug displaying Balls, Strikes, Outs,
-/// Inning/Runs/Hits/HR, Hitter's Eye tell indicator, Exit Velocity & Launch
-/// Angle metrics, Home Run distance banner, and play-result callouts
-/// (Out, Base Hit, Overthrow, Home Run).
+/// Inning/Runs/Hits/HR, a top-center live Broadcast Ticker with audio mute
+/// toggle, Hitter's Eye tell indicator, Exit Velocity & Launch Angle metrics,
+/// Home Run distance banner, and play-result callouts.
 class ScorebugOverlay extends StatelessWidget {
   const ScorebugOverlay({required this.game, super.key});
 
@@ -24,6 +24,20 @@ class ScorebugOverlay extends StatelessWidget {
                 top: 10,
                 left: 10,
                 child: _RetroScorebugCard(state: state),
+              ),
+
+              // Top-center sleek Broadcast Ticker & HUD audio mute toggle
+              // docked clear of the strike zone.
+              Positioned(
+                top: 10,
+                left: 250,
+                right: 254,
+                child: _BroadcastTickerBar(
+                  ticker: state.broadcastTicker,
+                  isMuted: state.isMuted,
+                  isHomeRun: state.isHomeRun,
+                  onToggleMute: game.toggleMute,
+                ),
               ),
 
               // Top-right Statcast telemetry readout (Exit Velocity & Launch Angle)
@@ -60,6 +74,128 @@ class ScorebugOverlay extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _BroadcastTickerBar extends StatelessWidget {
+  const _BroadcastTickerBar({
+    required this.ticker,
+    required this.isMuted,
+    required this.isHomeRun,
+    required this.onToggleMute,
+  });
+
+  final String ticker;
+  final bool isMuted;
+  final bool isHomeRun;
+  final VoidCallback onToggleMute;
+
+  @override
+  Widget build(BuildContext context) {
+    final borderColor = isHomeRun
+        ? const Color(0xFFFFD84D)
+        : const Color(0xFF4A73A6);
+
+    return Container(
+      key: const Key('broadcast_ticker'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xEE18263A), Color(0xF20A111D)],
+        ),
+        border: Border.all(color: borderColor, width: 2),
+        borderRadius: BorderRadius.circular(5),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0xAA000000),
+            offset: Offset(2, 2),
+            blurRadius: 4,
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: isHomeRun
+                  ? const Color(0xFFD97706)
+                  : const Color(0xFFC62828),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: const Text(
+              'MIC',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 8,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.7,
+              ),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: Align(
+                key: ValueKey<String>(ticker),
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  ticker,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFF3F8FF),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: isMuted ? 'Unmute ballpark audio' : 'Mute ballpark audio',
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: const Key('audio_mute_toggle'),
+                onTap: onToggleMute,
+                borderRadius: BorderRadius.circular(4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isMuted
+                        ? const Color(0xFF3A1D24)
+                        : const Color(0xFF173557),
+                    border: Border.all(
+                      color: isMuted
+                          ? const Color(0xFFE05252)
+                          : const Color(0xFF6BB8FF),
+                      width: 1.2,
+                    ),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Icon(
+                    isMuted ? Icons.volume_off : Icons.volume_up,
+                    size: 14,
+                    color: isMuted
+                        ? const Color(0xFFFF8080)
+                        : const Color(0xFFFFE066),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

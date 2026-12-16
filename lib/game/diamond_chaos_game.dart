@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:diamond_chaos/audio/sound_engine.dart';
 import 'package:diamond_chaos/sim/ai_manager.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_config.dart';
+import 'package:diamond_chaos/sim/commentary_engine.dart';
 import 'package:diamond_chaos/sim/fielding_controller.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
 import 'package:flame/game.dart';
@@ -18,7 +20,7 @@ import 'fielder_component.dart';
 import 'pitcher_component.dart';
 
 /// Immutable snapshot of game, Hitter's Eye, batting, fielding, baserunning,
-/// and AI state pushed from [DiamondChaosGame] to Flutter HUD overlays.
+/// audio/broadcast, and AI state pushed from [DiamondChaosGame] to Flutter overlays.
 class GameHudState {
   const GameHudState({
     required this.phase,
@@ -62,6 +64,8 @@ class GameHudState {
     required this.cameraBlend,
     required this.cpuPitchingEnabled,
     required this.cpuBattingEnabled,
+    required this.broadcastTicker,
+    required this.isMuted,
     required this.lastSwing,
     required this.lastHitDistanceFt,
     required this.isHomeRun,
@@ -134,6 +138,12 @@ class GameHudState {
   final bool cpuPitchingEnabled;
   final bool cpuBattingEnabled;
 
+  /// Live play-by-play line shown in the Broadcast Ticker.
+  final String broadcastTicker;
+
+  /// Whether synthesized ballpark audio is muted.
+  final bool isMuted;
+
   final SwingResult? lastSwing;
   final double? lastHitDistanceFt;
   final bool isHomeRun;
@@ -153,7 +163,8 @@ class GameHudState {
 /// Core Flame game combining [BallparkRenderer], [BaseballComponent],
 /// [PitcherComponent], [BatterComponent], all 7 [FielderComponent]s, and
 /// [BaserunnerComponent], driving [AtBatController], [FieldingController],
-/// [BaserunningController], [GameController], and [AiManager] in [update].
+/// [BaserunningController], [GameController], [AiManager], [SoundEngine],
+/// and [CommentaryEngine] in [update].
 class DiamondChaosGame extends FlameGame {
   DiamondChaosGame({
     BallparkConfig? ballparkConfig,
@@ -161,6 +172,8 @@ class DiamondChaosGame extends FlameGame {
     FieldingController? fieldingController,
     GameController? gameController,
     AiManager? aiManager,
+    SoundEngine? soundEngine,
+    CommentaryEngine? commentaryEngine,
     this.windupDuration = 0.32,
     this.autoAdvanceDelay = 3.2,
     this.pitchMeterSpeed = 2.6,
@@ -172,12 +185,16 @@ class DiamondChaosGame extends FlameGame {
   }) : ballparkConfig = ballparkConfig ?? const BallparkConfig(),
        controller = controller ?? AtBatController(),
        gameController = gameController ?? GameController(),
-       aiManager = aiManager ?? AiManager() {
+       aiManager = aiManager ?? AiManager(),
+       soundEngine = soundEngine ?? RetroSoundEngine(),
+       commentaryEngine = commentaryEngine ?? CommentaryEngine() {
     this.fieldingController =
         fieldingController ??
         FieldingController(baserunning: this.gameController.baserunning);
     projection = FieldProjection(viewportSize: Vector2(1280, 720));
     _pitchTargetZ = this.controller.strikeZone.centerZ;
+    _broadcastTicker =
+        'Play ball! Welcome to ${this.ballparkConfig.name} — step up to the plate!';
     hudState = ValueNotifier<GameHudState>(_buildHudSnapshot());
   }
 
@@ -201,6 +218,12 @@ class DiamondChaosGame extends FlameGame {
 
   /// Pure-Dart CPU AI manager for pitching, batting, and baserunning.
   final AiManager aiManager;
+
+  /// Synthesized retro ballpark sound effects engine.
+  final SoundEngine soundEngine;
+
+  /// Pure-Dart play-by-play commentary generator.
+  final CommentaryEngine commentaryEngine;
 
   /// Duration of pitcher windup before ball release (seconds).
   final double windupDuration;
@@ -259,8 +282,11 @@ class DiamondChaosGame extends FlameGame {
   double? _lastHitDistanceFt;
   bool _isHomeRun = false;
   bool _playResolved = false;
+  bool _barrelCalledThisPlay = false;
   String? _resultBanner;
   String? _resultDetail;
+  late String _broadcastTicker;
+  int _lastFatigueMilestone = 100;
   double _deadBallElapsed = 0.0;
 
   BaserunningController get baserunning => gameController.baserunning;
@@ -279,6 +305,8 @@ class DiamondChaosGame extends FlameGame {
   int get homeRuns => _homeRuns;
   bool get isWindingUp => _isWindingUp;
   bool get isHomeRun => _isHomeRun;
+  bool get isMuted => soundEngine.isMuted;
+  String get broadcastTicker => _broadcastTicker;
 
   @override
   Future<void> onLoad() async {
@@ -359,8 +387,21 @@ class DiamondChaosGame extends FlameGame {
 
   @override
   void onRemove() {
+    soundEngine.dispose();
     hudState.dispose();
     super.onRemove();
+  }
+
+  /// Mutes or unmutes synthesized ballpark sound effects.
+  void setMuted(bool muted) {
+    soundEngine.setMuted(muted);
+    _publishHud();
+  }
+
+  /// Toggles synthesized ballpark audio mute state.
+  void toggleMute() {
+    soundEngine.toggleMute();
+    _publishHud();
   }
 
   /// Selects the next pitch type to throw.
@@ -573,6 +614,23 @@ class DiamondChaosGame extends FlameGame {
     _windupElapsed = 0.0;
     if (!gameController.isGameOver) {
       gameController.recordPitchThrown();
+      final fatigue = gameController.activePitcherFatigue;
+      final rem = fatigue.staminaRemaining;
+      final milestone = rem <= 15.0
+          ? 15
+          : rem <= 35.0
+          ? 35
+          : rem <= 60.0
+          ? 60
+          : 100;
+      if (milestone < _lastFatigueMilestone) {
+        _lastFatigueMilestone = milestone;
+        _broadcastTicker = commentaryEngine.callPitchingFatigue(
+          pitcherName: gameController.currentPitcher.name,
+          pitchCount: fatigue.pitchCount,
+          staminaRemaining: rem,
+        );
+      }
     }
     final solution = controller.throwPitch(
       pitchType: _selectedPitch,
@@ -633,34 +691,63 @@ class DiamondChaosGame extends FlameGame {
 
     if (!result.contactMade) {
       _deadBallElapsed = 0.0;
+      soundEngine.playGlovePop();
       if (_homeRunDerbyMode) {
+        soundEngine.playUmpireStinger();
         _resultBanner = 'SWING & MISS';
         _resultDetail =
             'DERBY PRACTICE • ${_formatTimingLabel(result.timingError)}';
       } else if (controller.outcome == AtBatOutcome.strikeout) {
+        soundEngine.playUmpireStinger(isStrikeout: true);
+        _broadcastTicker = commentaryEngine.callStrikeout(
+          batterName: gameController.currentBatter.name,
+          pitcherName: gameController.currentPitcher.name,
+          pitchName: _selectedPitch.displayName,
+        );
         _recordOut();
         _resultBanner = 'STRIKEOUT!';
         _resultDetail = 'SWINGING • ${_formatTimingLabel(result.timingError)}';
       } else {
+        soundEngine.playUmpireStinger();
         _resultBanner = 'SWING & MISS';
         _resultDetail = _formatTimingLabel(result.timingError);
       }
     } else if (result.isFoul) {
       _deadBallElapsed = 0.0;
+      soundEngine.playBatCrack(
+        exitVelocityMph: result.exitVelocityMph ?? 75.0,
+      );
+      _broadcastTicker = commentaryEngine.callFoulBall(
+        batterName: gameController.currentBatter.name,
+      );
       _resultBanner = 'FOUL BALL';
       _resultDetail =
           '${result.exitVelocityMph!.toStringAsFixed(1)} MPH • '
           '${_formatTimingLabel(result.timingError)}';
     } else {
       // Fair ball in play -> switch camera smoothly to high broadcast fielding view!
+      final exitVelo = result.exitVelocityMph ?? 85.0;
+      soundEngine.playBatCrack(exitVelocityMph: exitVelo);
       _isHomeRun = false;
       _playResolved = false;
+      _barrelCalledThisPlay = false;
       _lastHitDistanceFt = 0.0;
       _resultBanner = 'IN PLAY!';
       final loadTag = result.loadBonus > 0.25 ? ' • LOAD+' : '';
       _resultDetail =
-          '${result.exitVelocityMph!.toStringAsFixed(1)} MPH • '
+          '${exitVelo.toStringAsFixed(1)} MPH • '
           '${result.launchAngleDeg!.toStringAsFixed(1)}°$loadTag';
+
+      if (exitVelo >= 88.0) {
+        _barrelCalledThisPlay = true;
+        _broadcastTicker = commentaryEngine.callBarrelHit(
+          batterName: gameController.currentBatter.name,
+          exitVelocityMph: exitVelo,
+          hitLabel: (result.launchAngleDeg ?? 15.0) >= 22.0
+              ? 'deep drive'
+              : 'line drive',
+        );
+      }
 
       if (!_homeRunDerbyMode) {
         final isFly = (result.launchAngleDeg ?? 0.0) >= 22.0;
@@ -816,6 +903,7 @@ class DiamondChaosGame extends FlameGame {
 
   void _handleTakenPitchResolved() {
     _deadBallElapsed = 0.0;
+    soundEngine.playGlovePop();
     if (_homeRunDerbyMode) {
       _resultBanner = 'TAKEN PITCH';
       _resultDetail = 'DERBY PRACTICE';
@@ -824,10 +912,17 @@ class DiamondChaosGame extends FlameGame {
     switch (controller.lastEvent) {
       case PitchEvent.calledStrike:
         if (controller.outcome == AtBatOutcome.strikeout) {
+          soundEngine.playUmpireStinger(isStrikeout: true);
+          _broadcastTicker = commentaryEngine.callStrikeout(
+            batterName: gameController.currentBatter.name,
+            pitcherName: gameController.currentPitcher.name,
+            pitchName: _selectedPitch.displayName,
+          );
           _recordOut();
           _resultBanner = 'STRIKEOUT!';
           _resultDetail = 'CALLED STRIKE THREE';
         } else {
+          soundEngine.playUmpireStinger();
           _resultBanner = 'CALLED STRIKE';
           _resultDetail = '${controller.balls}-${controller.strikes} COUNT';
         }
@@ -835,6 +930,9 @@ class DiamondChaosGame extends FlameGame {
         if (controller.outcome == AtBatOutcome.walk) {
           final walkRes = baserunning.advanceOnWalk(gameController.currentBatter);
           _runs += walkRes.runsScored;
+          _broadcastTicker = commentaryEngine.callWalk(
+            batterName: gameController.currentBatter.name,
+          );
           _resultBanner = 'WALK!';
           _resultDetail = walkRes.runsScored > 0
               ? 'BASES LOADED WALK • +${walkRes.runsScored} RUN!'
@@ -899,6 +997,13 @@ class DiamondChaosGame extends FlameGame {
       fieldingController.reset();
       _derbyLongestHrFt =
           math.max(_derbyLongestHrFt, _lastHitDistanceFt!.round());
+      soundEngine.playCrowdRoar();
+      _broadcastTicker = commentaryEngine.callMoonshotHomeRun(
+        batterName: gameController.currentBatter.name,
+        distanceFt: _lastHitDistanceFt!,
+        exitVelocityMph: _lastSwing?.exitVelocityMph ?? 104.0,
+        launchAngleDeg: _lastSwing?.launchAngleDeg ?? 28.0,
+      );
       _resultBanner = 'HOME RUN!';
       _resultDetail = _formatBattedBallDetail(_lastHitDistanceFt!);
     }
@@ -920,6 +1025,7 @@ class DiamondChaosGame extends FlameGame {
         fieldingController.phase == FieldingPhase.trackingBall) {
       fieldingController.update(dt, controller.ball);
       if (fieldingController.phase == FieldingPhase.chargingThrow) {
+        soundEngine.playGlovePop();
         final holder = fieldingController.ballHolder?.label ?? 'INF';
         final target = fieldingController.targetThrowBase.label;
         _resultBanner = 'FIELDED BY $holder — THROW TO $target!';
@@ -955,10 +1061,22 @@ class DiamondChaosGame extends FlameGame {
 
     switch (outcome) {
       case FieldingOutcome.flyOut:
+        soundEngine.playGlovePop();
+        soundEngine.playUmpireStinger();
+        _broadcastTicker = commentaryEngine.callOutInPlay(
+          fielderLabel: holder,
+          targetBaseLabel: targetLabel,
+        );
         _recordOut();
         _resultBanner = 'OUT — FLY OUT ($holder)';
         _resultDetail = _formatBattedBallDetail(dist);
       case FieldingOutcome.groundOut:
+        soundEngine.playGlovePop();
+        soundEngine.playUmpireStinger();
+        _broadcastTicker = commentaryEngine.callOutInPlay(
+          fielderLabel: holder,
+          targetBaseLabel: targetLabel,
+        );
         _recordOut();
         _resultBanner = targetLabel == '1B'
             ? 'OUT AT 1ST!'
@@ -966,11 +1084,22 @@ class DiamondChaosGame extends FlameGame {
         _resultDetail = 'CRISP THROW BEATS RUNNER • ${dist.round()} FT';
       case FieldingOutcome.baseHit:
         _hits++;
+        if (!_barrelCalledThisPlay) {
+          _broadcastTicker = commentaryEngine.callBarrelHit(
+            batterName: gameController.currentBatter.name,
+            exitVelocityMph: _lastSwing?.exitVelocityMph ?? 86.0,
+          );
+        }
         _resultBanner = 'BASE HIT!';
         _resultDetail =
             'RUNNER SAFE AT $targetLabel • ${_formatBattedBallDetail(dist)}';
       case FieldingOutcome.overthrowError:
         _hits++;
+        soundEngine.playUmpireStinger();
+        _broadcastTicker = commentaryEngine.callOverthrow(
+          targetBaseLabel: targetLabel,
+          fielderLabel: holder,
+        );
         _resultBanner = 'OVERTHROW! SAFE!';
         _resultDetail = 'WILD RED-ZONE THROW PAST $targetLabel';
       case FieldingOutcome.none:
@@ -995,12 +1124,23 @@ class DiamondChaosGame extends FlameGame {
     }
 
     _hits++;
+    final String hitLabel;
     if (dist >= 335.0) {
       _resultBanner = 'BASE HIT — TRIPLE!';
+      hitLabel = 'triple';
     } else if (dist >= 250.0) {
       _resultBanner = 'BASE HIT — DOUBLE!';
+      hitLabel = 'double';
     } else {
       _resultBanner = 'BASE HIT!';
+      hitLabel = 'single';
+    }
+    if (!_barrelCalledThisPlay) {
+      _broadcastTicker = commentaryEngine.callBarrelHit(
+        batterName: gameController.currentBatter.name,
+        exitVelocityMph: _lastSwing?.exitVelocityMph ?? 88.0,
+        hitLabel: hitLabel,
+      );
     }
     _resultDetail = _formatBattedBallDetail(dist);
   }
@@ -1010,7 +1150,17 @@ class DiamondChaosGame extends FlameGame {
     if (_outs >= 3) {
       _outs = 0;
       _inning++;
+      _lastFatigueMilestone = 100;
       baserunning.clearBases();
+      soundEngine.playOrganRiff();
+      final isTop = _inning.isOdd;
+      final battingTeam =
+          isTop ? gameController.awayTeam.name : gameController.homeTeam.name;
+      _broadcastTicker = commentaryEngine.callInningTransition(
+        inning: _inning,
+        isTop: isTop,
+        battingTeamName: battingTeam,
+      );
     }
   }
 
@@ -1075,6 +1225,8 @@ class DiamondChaosGame extends FlameGame {
     cameraBlend: projection.cameraBlend,
     cpuPitchingEnabled: _cpuPitchingEnabled,
     cpuBattingEnabled: _cpuBattingEnabled,
+    broadcastTicker: _broadcastTicker,
+    isMuted: soundEngine.isMuted,
     lastSwing: _lastSwing,
     lastHitDistanceFt: _lastHitDistanceFt,
     isHomeRun: _isHomeRun,
