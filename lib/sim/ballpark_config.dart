@@ -33,6 +33,7 @@ class BallparkConfig {
     this.centerFieldDistance = 405.0,
     this.rightFieldDistance = 325.0,
     this.wallHeight = 10.0,
+    this.leftWallHeight,
     this.warningTrackWidth = 15.0,
     this.mowPattern = MowPattern.verticalStripes,
     this.skylineTheme = SkylineTheme.downtown,
@@ -45,6 +46,10 @@ class BallparkConfig {
        assert(centerFieldDistance > 0.0, 'centerFieldDistance must be positive'),
        assert(rightFieldDistance > 0.0, 'rightFieldDistance must be positive'),
        assert(wallHeight > 0.0, 'wallHeight must be positive'),
+       assert(
+         leftWallHeight == null || leftWallHeight > 0.0,
+         'leftWallHeight must be positive when specified',
+       ),
        assert(warningTrackWidth >= 0.0, 'warningTrackWidth must be non-negative');
 
   /// Display name of the ballpark.
@@ -59,8 +64,13 @@ class BallparkConfig {
   /// Distance from home plate to the right-field foul pole (`+45°`) in feet.
   final double rightFieldDistance;
 
-  /// Outfield wall height in feet.
+  /// Standard outfield wall height in feet (center & right field, and left field
+  /// when [leftWallHeight] is `null`).
   final double wallHeight;
+
+  /// Optional dedicated left-field wall height (e.g. a tall 34-ft Green Monster
+  /// wall spanning `-45°` to `-18°`). Falls back to [wallHeight] when `null`.
+  final double? leftWallHeight;
 
   /// Width of the dirt warning track inside the outfield wall in feet.
   final double warningTrackWidth;
@@ -88,6 +98,25 @@ class BallparkConfig {
 
   /// Fair/foul angular boundary from center field in degrees.
   static const double foulLineAngleDeg = 45.0;
+
+  /// Effective wall height in feet at horizontal [sprayAngleDeg].
+  ///
+  /// When [leftWallHeight] is configured, applies across left field (`<= -18°`)
+  /// and steps cleanly down to [wallHeight] toward center field.
+  double wallHeightAtAngle(double sprayAngleDeg) {
+    final lfH = leftWallHeight;
+    if (lfH == null) {
+      return wallHeight;
+    }
+    if (sprayAngleDeg <= -18.0) {
+      return lfH;
+    }
+    if (sprayAngleDeg < -12.0) {
+      final t = (sprayAngleDeg + 18.0) / 6.0;
+      return lfH + (wallHeight - lfH) * t;
+    }
+    return wallHeight;
+  }
 
   /// Returns the outfield fence distance (feet from home plate) at horizontal
   /// [sprayAngleDeg], where `-45°` is the LF pole, `0°` is dead center, and
@@ -124,7 +153,7 @@ class BallparkConfig {
   /// - within fair territory (`|x| <= y`, i.e. within `[-45°, +45°]`)
   /// - horizontal distance from home plate meets or exceeds the fence distance
   ///   at that spray angle
-  /// - height [z] meets or clears [wallHeight]
+  /// - height [z] meets or clears [wallHeightAtAngle]
   bool isHomeRun(double x, double y, double z) {
     if (y <= 0.0) {
       return false;
@@ -139,8 +168,10 @@ class BallparkConfig {
     final sprayAngleDeg = math.atan2(x, y) * 180.0 / math.pi;
     final horizontalDistance = math.sqrt(x * x + y * y);
     final fenceDistance = fenceDistanceAtAngle(sprayAngleDeg);
+    final localWallHeight = wallHeightAtAngle(sprayAngleDeg);
 
-    return horizontalDistance + eps >= fenceDistance && z + eps >= wallHeight;
+    return horizontalDistance + eps >= fenceDistance &&
+        z + eps >= localWallHeight;
   }
 
   /// Convenience overload of [isHomeRun] accepting a [Vec3] in feet.

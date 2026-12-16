@@ -1222,7 +1222,7 @@ class BallparkRenderer extends PositionComponent {
   void _drawWallPolesAndStrikeZoneLayer(ui.Canvas canvas) {
     _drawPaddedOutfieldWall(canvas);
     _drawYellowFoulPoles(canvas);
-    if (_showStrikeZone) {
+    if (_showStrikeZone && projection.cameraBlend < 0.35) {
       _drawWireframeStrikeZone(canvas);
     }
   }
@@ -1236,16 +1236,17 @@ class BallparkRenderer extends PositionComponent {
       ..strokeWidth = 1.0;
 
     final topRailPath = ui.Path();
-    final wallH = _config.wallHeight;
 
     for (var i = 0; i < segments; i++) {
       final a0 = -45.0 + 90.0 * (i / segments);
       final a1 = -45.0 + 90.0 * ((i + 1) / segments);
+      final h0 = _config.wallHeightAtAngle(a0);
+      final h1 = _config.wallHeightAtAngle(a1);
 
       final b0 = projection.projectVec3Offset(_config.fencePointAtAngle(a0));
       final b1 = projection.projectVec3Offset(_config.fencePointAtAngle(a1));
-      final t0 = projection.projectVec3Offset(_config.fencePointAtAngle(a0, z: wallH));
-      final t1 = projection.projectVec3Offset(_config.fencePointAtAngle(a1, z: wallH));
+      final t0 = projection.projectVec3Offset(_config.fencePointAtAngle(a0, z: h0));
+      final t1 = projection.projectVec3Offset(_config.fencePointAtAngle(a1, z: h1));
 
       if (i == 0) {
         topRailPath.moveTo(t0.dx, t0.dy);
@@ -1283,8 +1284,9 @@ class BallparkRenderer extends PositionComponent {
   }
 
   void _drawWallDistanceMarker(ui.Canvas canvas, double angleDeg, int feet) {
+    final localH = _config.wallHeightAtAngle(angleDeg);
     final pt = projection.projectVec3Offset(
-      _config.fencePointAtAngle(angleDeg, z: _config.wallHeight * 0.52),
+      _config.fencePointAtAngle(angleDeg, z: localH * 0.52),
     );
     final painter = TextPainter(
       text: TextSpan(
@@ -1304,8 +1306,6 @@ class BallparkRenderer extends PositionComponent {
   }
 
   void _drawYellowFoulPoles(ui.Canvas canvas) {
-    final poleHeight = _config.wallHeight + 38.0;
-
     final outlinePaint = ui.Paint()
       ..color = const ui.Color(0xFF4A3800)
       ..strokeWidth = 5.0
@@ -1320,6 +1320,7 @@ class BallparkRenderer extends PositionComponent {
       ..strokeWidth = 1.2;
 
     for (final angle in [-45.0, 45.0]) {
+      final poleHeight = _config.wallHeightAtAngle(angle) + 38.0;
       final base = projection.projectVec3Offset(_config.fencePointAtAngle(angle));
       final top = projection.projectVec3Offset(
         _config.fencePointAtAngle(angle, z: poleHeight),
