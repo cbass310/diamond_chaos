@@ -1,14 +1,19 @@
 import 'dart:math' as math;
 
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
-import 'package:diamond_chaos/sim/pitch_type.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Retro 32-bit beveled broadcast Scorebug displaying Away/Home scores, live
-/// Top/Bottom inning, live Base-Runner Diamond indicator, Balls/Strikes/Outs,
-/// a top-center Broadcast Ticker with audio mute toggle, Hitter's Eye tell
-/// indicator, Exit Velocity & Launch Angle metrics, and play-result callouts.
+import 'hud_safe_frame.dart';
+
+/// Bold, clean 32-bit TV broadcast HUD clamped inside a centered 16:9 safe area:
+/// - **Top-left**: Bold broadcast Scorebug (Away/Home score, inning, outs, count,
+///   and live base-runner diamond)
+/// - **Bottom-center**: Subtle broadcast commentary ticker + audio mute toggle
+/// - **Top-right (contextual only)**: Hitter's Eye tell pill, Controller Ready
+///   badge, and compact Statcast telemetry readout when a ball is struck
+/// - **Center**: Arcade Hit Result / Home Run / Final Ballgame banner
 class ScorebugOverlay extends StatelessWidget {
   const ScorebugOverlay({
     required this.game,
@@ -26,22 +31,52 @@ class ScorebugOverlay extends StatelessWidget {
     return ValueListenableBuilder<GameHudState>(
       valueListenable: game.hudState,
       builder: (context, state, _) {
-        return SafeArea(
+        final showStatcastPill =
+            state.lastSwing?.contactMade == true &&
+            (state.phase == AtBatPhase.ballInPlay ||
+                state.phase == AtBatPhase.deadBall ||
+                state.isHomeRun);
+
+        return HudSafeFrame(
+          frameKey: const Key('hud_safe_frame_box'),
           child: Stack(
             children: [
-              // Top-left 32-bit broadcast scorebug (Away/Home score, Inning, Bases, B/S/O).
-              Positioned(
-                top: 10,
-                left: 10,
-                child: _RetroScorebugCard(state: state),
+              // Top-left: Bold, clean 32-bit broadcast Scorebug.
+              Align(
+                alignment: Alignment.topLeft,
+                child: _BroadcastScorebug(state: state),
               ),
 
-              // Top-center sleek Broadcast Ticker & HUD audio mute toggle
-              // docked clear of the strike zone.
-              Positioned(
-                top: 10,
-                left: 254,
-                right: 254,
+              // Top-right: Lightweight contextual badges only (never a bulky permanent box).
+              Align(
+                alignment: Alignment.topRight,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (state.isGamepadConnected)
+                      _GamepadConnectedBadge(
+                        deviceName: state.connectedGamepadName,
+                      ),
+                    if (state.hittersEye.isVisible &&
+                        state.hittersEye.color != null) ...[
+                      if (state.isGamepadConnected) const SizedBox(height: 6),
+                      _HittersEyeBadge(color: state.hittersEye.color!),
+                    ],
+                    if (showStatcastPill) ...[
+                      if (state.isGamepadConnected ||
+                          (state.hittersEye.isVisible &&
+                              state.hittersEye.color != null))
+                        const SizedBox(height: 6),
+                      _StatcastPillCard(state: state),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Bottom-center: Subtle sleek Broadcast Commentary Ticker + Mute toggle.
+              Align(
+                alignment: Alignment.bottomCenter,
                 child: _BroadcastTickerBar(
                   ticker: state.broadcastTicker,
                   isMuted: state.isMuted,
@@ -50,35 +85,10 @@ class ScorebugOverlay extends StatelessWidget {
                 ),
               ),
 
-              // Top-right Statcast telemetry readout (Exit Velocity & Launch Angle),
-              // controller-connected badge, + live Hitter's Eye pitch-tell badge.
-              Positioned(
-                top: 10,
-                right: 10,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _HitMetricsCard(state: state),
-                    if (state.isGamepadConnected) ...[
-                      const SizedBox(height: 5),
-                      _GamepadConnectedBadge(
-                        deviceName: state.connectedGamepadName,
-                      ),
-                    ],
-                    if (state.hittersEye.isVisible &&
-                        state.hittersEye.color != null) ...[
-                      const SizedBox(height: 6),
-                      _HittersEyeBadge(color: state.hittersEye.color!),
-                    ],
-                  ],
-                ),
-              ),
-
               // Centered arcade Hit Result / Home Run / Final Ballgame Banner.
               if (state.resultBanner != null)
                 Align(
-                  alignment: const Alignment(0.0, -0.35),
+                  alignment: const Alignment(0.0, -0.32),
                   child: _ResultBannerCard(
                     state: state,
                     onNextPitch: state.canAdvancePitch
@@ -91,6 +101,173 @@ class ScorebugOverlay extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Bold horizontal 32-bit broadcast Scorebug: Away/Home teams & scores, live
+/// inning + base diamond, and B-S-O count & outs indicators.
+class _BroadcastScorebug extends StatelessWidget {
+  const _BroadcastScorebug({required this.state});
+
+  final GameHudState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final isTop = state.halfInning == HalfInning.top;
+    final inningText = state.homeRunDerbyMode
+        ? 'DERBY'
+        : state.isGameOver
+        ? 'FINAL'
+        : '${isTop ? '▲' : '▼'} ${isTop ? 'TOP' : 'BOT'} ${state.inning}';
+
+    return Container(
+      key: const Key('retro_scorebug'),
+      width: 304,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xF21A2B45), Color(0xF70A121F)],
+        ),
+        border: Border.all(color: const Color(0xFFFFD84D), width: 2.2),
+        borderRadius: BorderRadius.circular(7),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0xBB000000),
+            offset: Offset(0, 4),
+            blurRadius: 10,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Left section: Away & Home team rows with color bars & bold scores.
+              Expanded(
+                flex: 12,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 7,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _TeamScoreRow(
+                        rowKey: const Key('scorebug_away_row'),
+                        scoreKey: const Key('scorebug_away_score'),
+                        abbr: state.awayTeamAbbr,
+                        score: state.awayScore,
+                        accentColor: Color(state.awayTeamColorHex),
+                        isBatting: !state.homeRunDerbyMode && isTop,
+                      ),
+                      Container(
+                        height: 1,
+                        margin: const EdgeInsets.symmetric(vertical: 5),
+                        color: const Color(0xFF283E5C),
+                      ),
+                      _TeamScoreRow(
+                        rowKey: const Key('scorebug_home_row'),
+                        scoreKey: const Key('scorebug_home_score'),
+                        abbr: state.homeTeamAbbr,
+                        score: state.homeScore,
+                        accentColor: Color(state.homeTeamColorHex),
+                        isBatting: !state.homeRunDerbyMode && !isTop,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              Container(width: 1.5, color: const Color(0xFF2D4668)),
+
+              // Middle section: Live Inning badge + Base-Runner Diamond.
+              Container(
+                width: 88,
+                color: const Color(0xFF0E1A2B),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: state.homeRunDerbyMode || state.isGameOver
+                            ? const Color(0xFF423009)
+                            : const Color(0xFF17345A),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      child: Text(
+                        inningText,
+                        key: const Key('scorebug_inning'),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: state.homeRunDerbyMode || state.isGameOver
+                              ? const Color(0xFFFFD84D)
+                              : const Color(0xFF8EE5FF),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    _BaseRunnerDiamond(
+                      firstOccupied: state.runnerOnFirst,
+                      secondOccupied: state.runnerOnSecond,
+                      thirdOccupied: state.runnerOnThird,
+                    ),
+                  ],
+                ),
+              ),
+
+              Container(width: 1.5, color: const Color(0xFF2D4668)),
+
+              // Right section: Bold Count (B/S) & Outs (O) LED pips.
+              Container(
+                width: 94,
+                color: const Color(0xFF0B1422),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _CountDotRow(
+                      label: 'B',
+                      count: state.balls,
+                      maxDots: 3,
+                      activeColor: const Color(0xFF39D95A),
+                    ),
+                    const SizedBox(height: 5),
+                    _CountDotRow(
+                      label: 'S',
+                      count: state.strikes,
+                      maxDots: 2,
+                      activeColor: const Color(0xFFFFC533),
+                    ),
+                    const SizedBox(height: 5),
+                    _CountDotRow(
+                      label: 'O',
+                      count: state.outs,
+                      maxDots: 2,
+                      activeColor: const Color(0xFFFF4A4A),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -112,106 +289,111 @@ class _BroadcastTickerBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderColor = isHomeRun
         ? const Color(0xFFFFD84D)
-        : const Color(0xFF4A73A6);
+        : const Color(0x885C84B5);
 
-    return Container(
-      key: const Key('broadcast_ticker'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xEE18263A), Color(0xF20A111D)],
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 580),
+      child: Container(
+        key: const Key('broadcast_ticker'),
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xD8111D2F), Color(0xE8080F1A)],
+          ),
+          border: Border.all(color: borderColor, width: isHomeRun ? 1.8 : 1.2),
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x88000000),
+              offset: Offset(0, 2),
+              blurRadius: 6,
+            ),
+          ],
         ),
-        border: Border.all(color: borderColor, width: 2),
-        borderRadius: BorderRadius.circular(5),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0xAA000000),
-            offset: Offset(2, 2),
-            blurRadius: 4,
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-            decoration: BoxDecoration(
-              color: isHomeRun
-                  ? const Color(0xFFD97706)
-                  : const Color(0xFFC62828),
-              borderRadius: BorderRadius.circular(3),
-            ),
-            child: const Text(
-              'MIC',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 8,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.7,
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: isHomeRun
+                    ? const Color(0xFFD97706)
+                    : const Color(0xFFB72424),
+                borderRadius: BorderRadius.circular(8),
               ),
-            ),
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: Align(
-                key: ValueKey<String>(ticker),
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  ticker,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFFF3F8FF),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.2,
-                  ),
+              child: const Text(
+                'LIVE',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Tooltip(
-            message: isMuted ? 'Unmute ballpark audio' : 'Mute ballpark audio',
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: const Key('audio_mute_toggle'),
-                onTap: onToggleMute,
-                borderRadius: BorderRadius.circular(4),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isMuted
-                        ? const Color(0xFF3A1D24)
-                        : const Color(0xFF173557),
-                    border: Border.all(
-                      color: isMuted
-                          ? const Color(0xFFE05252)
-                          : const Color(0xFF6BB8FF),
-                      width: 1.2,
+            const SizedBox(width: 8),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: Align(
+                  key: ValueKey<String>(ticker),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    ticker,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFEAF3FF),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
                     ),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Icon(
-                    isMuted ? Icons.volume_off : Icons.volume_up,
-                    size: 14,
-                    color: isMuted
-                        ? const Color(0xFFFF8080)
-                        : const Color(0xFFFFE066),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 8),
+            Tooltip(
+              message:
+                  isMuted ? 'Unmute ballpark audio' : 'Mute ballpark audio',
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: const Key('audio_mute_toggle'),
+                  onTap: onToggleMute,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isMuted
+                          ? const Color(0xFF3A1D24)
+                          : const Color(0xFF153152),
+                      border: Border.all(
+                        color: isMuted
+                            ? const Color(0xFFE05252)
+                            : const Color(0xFF5D9CE0),
+                        width: 1.0,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      isMuted ? Icons.volume_off : Icons.volume_up,
+                      size: 13,
+                      color: isMuted
+                          ? const Color(0xFFFF8080)
+                          : const Color(0xFFFFE066),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -232,16 +414,16 @@ class _GamepadConnectedBadge extends StatelessWidget {
       message: tooltipText,
       child: Container(
         key: const Key('gamepad_connected_badge'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
           color: const Color(0xEC0D1C2B),
           border: Border.all(color: const Color(0xFF39D95A), width: 1.5),
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(5),
           boxShadow: const [
             BoxShadow(
               color: Color(0x99000000),
-              offset: Offset(1, 2),
-              blurRadius: 3,
+              offset: Offset(0, 2),
+              blurRadius: 4,
             ),
           ],
         ),
@@ -250,7 +432,7 @@ class _GamepadConnectedBadge extends StatelessWidget {
           children: [
             Icon(
               Icons.sports_esports,
-              size: 13,
+              size: 14,
               color: Color(0xFF6EF58B),
             ),
             SizedBox(width: 5),
@@ -286,11 +468,18 @@ class _HittersEyeBadge extends StatelessWidget {
 
     return Container(
       key: const Key('hitters_eye_badge'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: const Color(0xEC0D1624),
+        color: const Color(0xF00D1624),
         border: Border.all(color: swatch, width: 2),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(5),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x99000000),
+            offset: Offset(0, 2),
+            blurRadius: 5,
+          ),
+        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -305,7 +494,7 @@ class _HittersEyeBadge extends StatelessWidget {
             "HITTER'S EYE: $label",
             style: TextStyle(
               color: swatch,
-              fontSize: 10,
+              fontSize: 10.5,
               fontWeight: FontWeight.w900,
               letterSpacing: 0.7,
             ),
@@ -316,180 +505,101 @@ class _HittersEyeBadge extends StatelessWidget {
   }
 }
 
-class _RetroScorebugCard extends StatelessWidget {
-  const _RetroScorebugCard({required this.state});
+class _StatcastPillCard extends StatelessWidget {
+  const _StatcastPillCard({required this.state});
 
   final GameHudState state;
 
   @override
   Widget build(BuildContext context) {
-    final isTop = state.halfInning == HalfInning.top;
-    final inningText = state.homeRunDerbyMode
-        ? 'DERBY'
-        : state.isGameOver
-        ? 'FINAL'
-        : '${isTop ? '▲' : '▼'} ${isTop ? 'TOP' : 'BOT'} ${state.inning}';
+    final swing = state.lastSwing!;
+    final exitText = '${swing.exitVelocityMph!.toStringAsFixed(1)} MPH';
+    final launchText = '${swing.launchAngleDeg!.toStringAsFixed(1)}°';
+    final distText = state.lastHitDistanceFt != null
+        ? '${state.lastHitDistanceFt!.round()} FT'
+        : '--- FT';
 
     return Container(
-      key: const Key('retro_scorebug'),
-      width: 236,
+      key: const Key('hit_metrics_card'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xEE1A283D), Color(0xF20B121E)],
+          colors: [Color(0xEE18283F), Color(0xF40B121E)],
         ),
-        border: Border.all(color: const Color(0xFFFFD84D), width: 2),
-        borderRadius: BorderRadius.circular(5),
+        border: Border.all(
+          color: state.isHomeRun
+              ? const Color(0xFFFFD84D)
+              : const Color(0xFF5D84B3),
+          width: 1.8,
+        ),
+        borderRadius: BorderRadius.circular(6),
         boxShadow: const [
           BoxShadow(
-            color: Color(0xAA000000),
-            offset: Offset(2, 2),
-            blurRadius: 4,
+            color: Color(0x99000000),
+            offset: Offset(0, 3),
+            blurRadius: 6,
           ),
         ],
       ),
-      child: Column(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Header strip with live Top/Bot inning indicator.
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFF234B7C), Color(0xFF163152)],
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Flexible(
-                  child: Text(
-                    'DIAMOND CHAOS',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Color(0xFFFFF2B2),
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  inningText,
-                  key: const Key('scorebug_inning'),
-                  style: TextStyle(
-                    color: state.homeRunDerbyMode || state.isGameOver
-                        ? const Color(0xFFFFD84D)
-                        : const Color(0xFF8AE2FF),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Away/Home Scoreboard + Live Base-Runner Diamond Indicator.
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            decoration: const BoxDecoration(
-              color: Color(0xFF0E1826),
-              border: Border(bottom: BorderSide(color: Color(0xFF2B415E))),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _TeamScoreRow(
-                        rowKey: const Key('scorebug_away_row'),
-                        scoreKey: const Key('scorebug_away_score'),
-                        abbr: state.awayTeamAbbr,
-                        score: state.awayScore,
-                        accentColor: Color(state.awayTeamColorHex),
-                        isBatting: !state.homeRunDerbyMode && isTop,
-                      ),
-                      const SizedBox(height: 3),
-                      _TeamScoreRow(
-                        rowKey: const Key('scorebug_home_row'),
-                        scoreKey: const Key('scorebug_home_score'),
-                        abbr: state.homeTeamAbbr,
-                        score: state.homeScore,
-                        accentColor: Color(state.homeTeamColorHex),
-                        isBatting: !state.homeRunDerbyMode && !isTop,
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 1,
-                  height: 36,
-                  margin: const EdgeInsets.symmetric(horizontal: 8),
-                  color: const Color(0xFF2F4462),
-                ),
-                _BaseRunnerDiamond(
-                  firstOccupied: state.runnerOnFirst,
-                  secondOccupied: state.runnerOnSecond,
-                  thirdOccupied: state.runnerOnThird,
-                ),
-              ],
-            ),
-          ),
-
-          // B / S / O LED indicator rows.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            child: Column(
-              children: [
-                _CountDotRow(
-                  label: 'B',
-                  count: state.balls,
-                  maxDots: 3,
-                  activeColor: const Color(0xFF39D95A),
-                ),
-                const SizedBox(height: 3),
-                _CountDotRow(
-                  label: 'S',
-                  count: state.strikes,
-                  maxDots: 2,
-                  activeColor: const Color(0xFFFFC533),
-                ),
-                const SizedBox(height: 3),
-                _CountDotRow(
-                  label: 'O',
-                  count: state.outs,
-                  maxDots: 2,
-                  activeColor: const Color(0xFFFF4A4A),
-                ),
-              ],
-            ),
-          ),
-
-          // Runs / Hits / HR footer.
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
-            decoration: const BoxDecoration(
-              color: Color(0xFF0A111B),
-              border: Border(top: BorderSide(color: Color(0xFF2F4462))),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _MiniStat(label: 'R', value: '${state.runs}'),
-                _MiniStat(label: 'H', value: '${state.hits}'),
-                _MiniStat(
-                  label: 'HR',
-                  value: '${state.homeRuns}',
-                  highlight: state.homeRuns > 0,
-                ),
-              ],
-            ),
-          ),
+          _StatChip(label: 'EV', value: exitText),
+          _statDivider(),
+          _StatChip(label: 'LA', value: launchText),
+          _statDivider(),
+          _StatChip(label: 'DIST', value: distText, highlight: state.isHomeRun),
         ],
       ),
+    );
+  }
+
+  Widget _statDivider() => Container(
+    width: 1,
+    height: 22,
+    margin: const EdgeInsets.symmetric(horizontal: 8),
+    color: const Color(0xFF2F4766),
+  );
+}
+
+class _StatChip extends StatelessWidget {
+  const _StatChip({
+    required this.label,
+    required this.value,
+    this.highlight = false,
+  });
+
+  final String label;
+  final String value;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF8EA9C9),
+            fontSize: 8,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.7,
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            color: highlight ? const Color(0xFFFFE566) : Colors.white,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'monospace',
+          ),
+        ),
+      ],
     );
   }
 }
@@ -517,12 +627,12 @@ class _TeamScoreRow extends StatelessWidget {
       key: rowKey,
       children: [
         Container(
-          width: 4,
-          height: 14,
-          margin: const EdgeInsets.only(right: 6),
+          width: 5,
+          height: 18,
+          margin: const EdgeInsets.only(right: 7),
           decoration: BoxDecoration(
             color: accentColor,
-            borderRadius: BorderRadius.circular(1),
+            borderRadius: BorderRadius.circular(1.5),
           ),
         ),
         Flexible(
@@ -533,18 +643,18 @@ class _TeamScoreRow extends StatelessWidget {
               color: isBatting
                   ? const Color(0xFFFFF4C2)
                   : const Color(0xFFB7CAE0),
-              fontSize: 11,
+              fontSize: 13.5,
               fontWeight: FontWeight.w900,
               fontFamily: 'monospace',
-              letterSpacing: 0.6,
+              letterSpacing: 0.8,
             ),
           ),
         ),
         if (isBatting)
           Container(
-            width: 5,
-            height: 5,
-            margin: const EdgeInsets.only(left: 4),
+            width: 5.5,
+            height: 5.5,
+            margin: const EdgeInsets.only(left: 5),
             decoration: const BoxDecoration(
               shape: BoxShape.circle,
               color: Color(0xFFFFD84D),
@@ -556,7 +666,7 @@ class _TeamScoreRow extends StatelessWidget {
           key: scoreKey,
           style: TextStyle(
             color: isBatting ? const Color(0xFFFFE566) : Colors.white,
-            fontSize: 13,
+            fontSize: 16.5,
             fontWeight: FontWeight.w900,
             fontFamily: 'monospace',
           ),
@@ -581,12 +691,11 @@ class _BaseRunnerDiamond extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       key: const Key('base_runner_diamond'),
-      width: 54,
+      width: 58,
       height: 36,
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Second Base (top-center)
           Positioned(
             top: 2,
             child: _DiamondBag(
@@ -594,19 +703,17 @@ class _BaseRunnerDiamond extends StatelessWidget {
               occupied: secondOccupied,
             ),
           ),
-          // Third Base (middle-left)
           Positioned(
-            left: 5,
-            bottom: 4,
+            left: 6,
+            bottom: 3,
             child: _DiamondBag(
               key: const Key('diamond_base_3b'),
               occupied: thirdOccupied,
             ),
           ),
-          // First Base (middle-right)
           Positioned(
-            right: 5,
-            bottom: 4,
+            right: 6,
+            bottom: 3,
             child: _DiamondBag(
               key: const Key('diamond_base_1b'),
               occupied: firstOccupied,
@@ -628,8 +735,8 @@ class _DiamondBag extends StatelessWidget {
     return Transform.rotate(
       angle: math.pi / 4,
       child: Container(
-        width: 11,
-        height: 11,
+        width: 12,
+        height: 12,
         decoration: BoxDecoration(
           color: occupied
               ? const Color(0xFFFFD84D)
@@ -638,14 +745,11 @@ class _DiamondBag extends StatelessWidget {
             color: occupied
                 ? const Color(0xFFFFFFFF)
                 : const Color(0xFF536C8C),
-            width: 1.3,
+            width: 1.4,
           ),
           boxShadow: occupied
               ? const [
-                  BoxShadow(
-                    color: Color(0xAAFFD84D),
-                    blurRadius: 4,
-                  ),
+                  BoxShadow(color: Color(0xBBFFD84D), blurRadius: 5),
                 ]
               : null,
         ),
@@ -672,203 +776,45 @@ class _CountDotRow extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 18,
+          width: 14,
           child: Text(
             label,
             style: const TextStyle(
               color: Color(0xFFD6E4F5),
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w900,
               fontFamily: 'monospace',
             ),
           ),
         ),
-        for (var i = 0; i < maxDots; i++) ...[
+        for (var i = 0; i < maxDots; i++)
           Container(
-            width: 11,
-            height: 11,
-            margin: const EdgeInsets.only(right: 5),
+            width: 10,
+            height: 10,
+            margin: const EdgeInsets.only(right: 4),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: i < count ? activeColor : const Color(0xFF233042),
+              color: i < count ? activeColor : const Color(0xFF223144),
               border: Border.all(
                 color: i < count
                     ? const Color(0xFFFFFFFF)
                     : const Color(0xFF475B75),
-                width: 1.2,
+                width: 1.1,
               ),
             ),
           ),
-        ],
         const Spacer(),
         Text(
           '$count',
           key: Key('count_$label'),
           style: TextStyle(
             color: count > 0 ? activeColor : const Color(0xFF8EA1B8),
-            fontSize: 12,
+            fontSize: 11.5,
             fontWeight: FontWeight.w900,
             fontFamily: 'monospace',
           ),
         ),
       ],
-    );
-  }
-}
-
-class _MiniStat extends StatelessWidget {
-  const _MiniStat({
-    required this.label,
-    required this.value,
-    this.highlight = false,
-  });
-
-  final String label;
-  final String value;
-  final bool highlight;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          '$label ',
-          style: const TextStyle(
-            color: Color(0xFF7D92AD),
-            fontSize: 10,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            color: highlight
-                ? const Color(0xFFFFD84D)
-                : const Color(0xFFFFFFFF),
-            fontSize: 11,
-            fontWeight: FontWeight.w900,
-            fontFamily: 'monospace',
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _HitMetricsCard extends StatelessWidget {
-  const _HitMetricsCard({required this.state});
-
-  final GameHudState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final swing = state.lastSwing;
-    final hasContact = swing != null && swing.contactMade;
-    final exitText = hasContact
-        ? '${swing.exitVelocityMph!.toStringAsFixed(1)} MPH'
-        : '--.- MPH';
-    final launchText = hasContact
-        ? '${swing.launchAngleDeg!.toStringAsFixed(1)}°'
-        : '--.-°';
-    final distText = state.lastHitDistanceFt != null
-        ? '${state.lastHitDistanceFt!.round()} FT'
-        : '--- FT';
-
-    return Container(
-      key: const Key('hit_metrics_card'),
-      width: 236,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xEE1A283D), Color(0xF20B121E)],
-        ),
-        border: Border.all(
-          color: state.isHomeRun
-              ? const Color(0xFFFFD84D)
-              : const Color(0xFF567399),
-          width: 2,
-        ),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Flexible(
-                child: Text(
-                  'BATTED BALL',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xFF8AE2FF),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.0,
-                  ),
-                ),
-              ),
-              Text(
-                'VIS ${state.batterVision}',
-                style: const TextStyle(
-                  color: Color(0xFF9EB3CC),
-                  fontSize: 9,
-                  fontWeight: FontWeight.w800,
-                  fontFamily: 'monospace',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          _MetricRow(label: 'EXIT VELO', value: exitText),
-          _MetricRow(label: 'LAUNCH ANG', value: launchText),
-          _MetricRow(label: 'DISTANCE', value: distText),
-        ],
-      ),
-    );
-  }
-}
-
-class _MetricRow extends StatelessWidget {
-  const _MetricRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1.5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFF9EB3CC),
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Color(0xFFFFF4C2),
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              fontFamily: 'monospace',
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -909,8 +855,8 @@ class _ResultBannerCard extends StatelessWidget {
         boxShadow: const [
           BoxShadow(
             color: Color(0xBB000000),
-            offset: Offset(3, 3),
-            blurRadius: 6,
+            offset: Offset(0, 4),
+            blurRadius: 10,
           ),
         ],
       ),

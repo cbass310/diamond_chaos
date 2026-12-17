@@ -1,12 +1,14 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/fielding_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Bottom-center MVP Fielding HUD overlay providing:
-/// - **Assisted Fielding** toggle (`ON`/`OFF`)
-/// - **Base-Target Throw Buttons** (`1B [1]`, `2B [2]`, `3B [3]`, `HOME [4]`)
-/// - Automatic **Cutoff Relay** indicator badge on deep outfield throws
-/// - On-screen **Hold-to-Throw Accuracy Meter** + **HOLD THROW [E]** button
+import 'hud_safe_frame.dart';
+
+/// Context-aware bottom-center MVP Fielding HUD overlay.
+///
+/// Completely hidden during pitching and batting — appears only while a ball is
+/// actively in play (`AtBatPhase.ballInPlay`) or a throw meter/throw is active.
 class FieldingOverlay extends StatelessWidget {
   const FieldingOverlay({required this.game, super.key});
 
@@ -17,37 +19,44 @@ class FieldingOverlay extends StatelessWidget {
     return ValueListenableBuilder<GameHudState>(
       valueListenable: game.hudState,
       builder: (context, state, _) {
+        final isVisible =
+            !state.isGameOver &&
+            (state.phase == AtBatPhase.ballInPlay || state.showThrowMeter);
+        if (!isVisible) {
+          return const SizedBox.shrink();
+        }
+
         final showThrow = state.showThrowMeter;
         final canCharge = state.fieldingPhase == FieldingPhase.chargingThrow;
         final targetLabel = state.targetThrowBase.label;
 
-        return SafeArea(
+        return HudSafeFrame(
           child: Align(
             alignment: Alignment.bottomCenter,
             child: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.only(bottom: 42),
               child: Container(
                 key: const Key('fielding_overlay_panel'),
-                width: 236,
-                padding: const EdgeInsets.all(7),
+                width: 256,
+                padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xEE18263A), Color(0xF20C1420)],
+                    colors: [Color(0xEE18263A), Color(0xF50B1320)],
                   ),
                   border: Border.all(
                     color: showThrow
                         ? const Color(0xFF39E670)
-                        : const Color(0xFF476080),
-                    width: showThrow ? 2.2 : 1.5,
+                        : const Color(0xFF5679A3),
+                    width: showThrow ? 2.2 : 1.6,
                   ),
-                  borderRadius: BorderRadius.circular(5),
+                  borderRadius: BorderRadius.circular(6),
                   boxShadow: const [
                     BoxShadow(
-                      color: Color(0x99000000),
-                      offset: Offset(2, 2),
-                      blurRadius: 4,
+                      color: Color(0xAA000000),
+                      offset: Offset(0, 3),
+                      blurRadius: 8,
                     ),
                   ],
                 ),
@@ -71,9 +80,9 @@ class FieldingOverlay extends StatelessWidget {
                               color: state.isRelayActive
                                   ? const Color(0xFFFFE566)
                                   : const Color(0xFF8AE2FF),
-                              fontSize: 9,
+                              fontSize: 10,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 0.7,
+                              letterSpacing: 0.8,
                             ),
                           ),
                         ),
@@ -102,7 +111,7 @@ class FieldingOverlay extends StatelessWidget {
                               'ASSIST: ${state.assistedFielding ? "ON" : "OFF"}',
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 8,
+                                fontSize: 8.5,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
@@ -110,7 +119,7 @@ class FieldingOverlay extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 6),
 
                     // Base-target throw selector row (1B / 2B / 3B / HOME).
                     Row(
@@ -124,7 +133,7 @@ class FieldingOverlay extends StatelessWidget {
                             onTap: () => game.selectThrowTarget(Base.first),
                           ),
                         ),
-                        const SizedBox(width: 3),
+                        const SizedBox(width: 4),
                         Expanded(
                           child: _BaseTargetButton(
                             buttonKey: const Key('throw_target_2B'),
@@ -134,7 +143,7 @@ class FieldingOverlay extends StatelessWidget {
                             onTap: () => game.selectThrowTarget(Base.second),
                           ),
                         ),
-                        const SizedBox(width: 3),
+                        const SizedBox(width: 4),
                         Expanded(
                           child: _BaseTargetButton(
                             buttonKey: const Key('throw_target_3B'),
@@ -144,7 +153,7 @@ class FieldingOverlay extends StatelessWidget {
                             onTap: () => game.selectThrowTarget(Base.third),
                           ),
                         ),
-                        const SizedBox(width: 3),
+                        const SizedBox(width: 4),
                         Expanded(
                           child: _BaseTargetButton(
                             buttonKey: const Key('throw_target_HOME'),
@@ -173,7 +182,7 @@ class FieldingOverlay extends StatelessWidget {
                             ? () => game.releaseFieldingThrow()
                             : null,
                         child: Container(
-                          height: 28,
+                          height: 30,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                             color: state.isChargingThrow
@@ -186,7 +195,7 @@ class FieldingOverlay extends StatelessWidget {
                                   ? const Color(0xFFFFE566)
                                   : const Color(0x88FFFFFF),
                             ),
-                            borderRadius: BorderRadius.circular(3),
+                            borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
                             state.isChargingThrow
@@ -199,9 +208,9 @@ class FieldingOverlay extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 9,
+                              fontSize: 9.5,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 0.5,
+                              letterSpacing: 0.6,
                             ),
                           ),
                         ),
@@ -239,7 +248,7 @@ class _BaseTargetButton extends StatelessWidget {
       key: buttonKey,
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? const Color(0xFF23538A) : const Color(0xFF142030),
@@ -254,7 +263,7 @@ class _BaseTargetButton extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: selected ? const Color(0xFFFFF4C2) : const Color(0xFFBDD0E6),
-            fontSize: 8,
+            fontSize: 8.5,
             fontWeight: FontWeight.w900,
             fontFamily: 'monospace',
           ),

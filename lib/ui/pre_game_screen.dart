@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:diamond_chaos/game/ballpark_renderer.dart';
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/game/field_projection.dart';
 import 'package:diamond_chaos/input/gamepad_controller.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_presets.dart';
@@ -77,8 +78,11 @@ class _PreGameScreenState extends State<PreGameScreen> {
     _awayIndex = widget.initialAwayIndex % PresetTeams.all.length;
     _homeIndex = widget.initialHomeIndex % PresetTeams.all.length;
     _ballparkIndex = widget.initialBallparkIndex % BallparkPresets.all.length;
+    final previewProjection = FieldProjection(viewportSize: Vector2(400, 220))
+      ..setCameraBlendImmediate(1.0);
     _previewRenderer = BallparkRenderer(
       config: _ballpark,
+      projection: previewProjection,
       showStrikeZone: false,
       size: Vector2(400, 220),
     );

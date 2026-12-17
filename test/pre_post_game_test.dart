@@ -177,8 +177,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
 
       expect(find.byKey(const Key('retro_scorebug')), findsOneWidget);
+      expect(find.byKey(const Key('broadcast_ticker')), findsOneWidget);
       expect(find.byKey(const Key('pitch_selector_panel')), findsOneWidget);
-      expect(find.byKey(const Key('batting_controls_panel')), findsOneWidget);
+      expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+      expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
     });
 
     testWidgets('PLAY BALL launches directly into a playable GameScreen with selected ballpark', (
@@ -203,9 +205,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
 
       expect(find.byKey(const Key('retro_scorebug')), findsOneWidget);
+      expect(find.byKey(const Key('broadcast_ticker')), findsOneWidget);
       expect(find.byKey(const Key('pitch_selector_panel')), findsOneWidget);
-      expect(find.byKey(const Key('fielding_overlay_panel')), findsOneWidget);
-      expect(find.byKey(const Key('batting_controls_panel')), findsOneWidget);
+      expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
+      expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
     });
   });
 }

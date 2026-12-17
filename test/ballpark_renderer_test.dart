@@ -58,9 +58,31 @@ void main() {
       expect(640.0 - left.x, closeTo(right.x - 640.0, 1e-6));
     });
 
-    test('fits LF and RF foul poles inside a 16:9 viewport', () {
+    test('low behind-the-catcher batting camera frames strike zone at 18–22% screen height in lower-middle', () {
+      const zone = StrikeZone();
+      for (final viewport in [Vector2(1280, 720), Vector2(800, 600)]) {
+        final proj = FieldProjection(viewportSize: viewport);
+        expect(proj.cameraBlend, equals(0.0));
+
+        final top = proj.project(0.0, 0.0, zone.topZ);
+        final bottom = proj.project(0.0, 0.0, zone.bottomZ);
+        final left = proj.project(-zone.halfWidth, 0.0, zone.centerZ);
+        final right = proj.project(zone.halfWidth, 0.0, zone.centerZ);
+
+        final heightRatio = (bottom.y - top.y) / viewport.y;
+        final centerYRatio = ((top.y + bottom.y) * 0.5) / viewport.y;
+
+        expect(heightRatio, inInclusiveRange(0.175, 0.225));
+        expect(centerYRatio, inInclusiveRange(0.55, 0.72));
+        expect((left.x + right.x) * 0.5, closeTo(viewport.x * 0.5, 1e-6));
+        expect(right.x - left.x, greaterThan(60.0));
+      }
+    });
+
+    test('fits LF and RF foul poles inside a 16:9 viewport in high broadcast view', () {
       const config = BallparkConfig();
-      final proj = FieldProjection(viewportSize: Vector2(1280, 720));
+      final proj = FieldProjection(viewportSize: Vector2(1280, 720))
+        ..setCameraBlendImmediate(1.0);
 
       final lfPole = proj.projectVec3(config.fencePointAtAngle(-45.0));
       final rfPole = proj.projectVec3(config.fencePointAtAngle(45.0));

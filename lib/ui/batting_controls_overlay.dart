@@ -4,11 +4,13 @@ import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// MVP Batting Controls overlay:
-/// - Movable directional aim/reticle over the strike zone (mouse hover/drag +
-///   WASD/Arrows)
-/// - Contact (`[SPACE]`) and Power (`[SHIFT]`) swing buttons
-/// - Toggles for **Load-and-Fire** mode and **Home Run Derby** practice mode
+import 'hud_safe_frame.dart';
+
+/// Context-aware MVP Batting Controls overlay:
+/// - Hidden whenever the user is pitching (`cpuBattingEnabled`, or during
+///   `selectingPitch` when the user is choosing a pitch) or while fielding.
+/// - Shows movable directional PCI reticle over the strike zone plus Contact
+///   (`[SPACE]`), Power (`[SHIFT]`), Load-and-Fire, and HR Derby controls.
 class BattingControlsOverlay extends StatelessWidget {
   const BattingControlsOverlay({required this.game, super.key});
 
@@ -19,9 +21,21 @@ class BattingControlsOverlay extends StatelessWidget {
     return ValueListenableBuilder<GameHudState>(
       valueListenable: game.hudState,
       builder: (context, state, _) {
+        final isBattingActive =
+            !state.cpuBattingEnabled &&
+            !state.isGameOver &&
+            (state.phase == AtBatPhase.pitchInFlight ||
+                (state.cpuPitchingEnabled &&
+                    state.phase == AtBatPhase.selectingPitch));
+
+        if (!isBattingActive) {
+          return const SizedBox.shrink();
+        }
+
         return Stack(
           children: [
-            // Full-screen translucent pointer layer for mouse/touch directional aim.
+            // Full-screen translucent pointer layer for mouse/touch directional aim
+            // aligned directly with Flame's viewport coordinates.
             Positioned.fill(
               child: MouseRegion(
                 onHover: (event) =>
@@ -46,34 +60,34 @@ class BattingControlsOverlay extends StatelessWidget {
               ),
             ),
 
-            // Bottom-right MVP Batting panel.
-            SafeArea(
+            // Bottom-right MVP Batting panel clamped inside centered 16:9 safe frame.
+            HudSafeFrame(
               child: Align(
                 alignment: Alignment.bottomRight,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 10, bottom: 10),
+                  padding: const EdgeInsets.only(bottom: 42),
                   child: Container(
                     key: const Key('batting_controls_panel'),
-                    width: 252,
+                    width: 248,
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Color(0xEE18263A), Color(0xF20C1420)],
+                        colors: [Color(0xEE18263A), Color(0xF50B1320)],
                       ),
                       border: Border.all(
                         color: state.phase == AtBatPhase.pitchInFlight
                             ? const Color(0xFFFFD84D)
-                            : const Color(0xFF476080),
+                            : const Color(0xFF4F6B8E),
                         width: 2,
                       ),
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: BorderRadius.circular(6),
                       boxShadow: const [
                         BoxShadow(
-                          color: Color(0x99000000),
-                          offset: Offset(2, 2),
-                          blurRadius: 4,
+                          color: Color(0xAA000000),
+                          offset: Offset(0, 3),
+                          blurRadius: 8,
                         ),
                       ],
                     ),
@@ -92,7 +106,7 @@ class BattingControlsOverlay extends StatelessWidget {
                                   color: state.isBatterLoaded
                                       ? const Color(0xFFFFE566)
                                       : const Color(0xFF8AE2FF),
-                                  fontSize: 9,
+                                  fontSize: 9.5,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: 0.8,
                                 ),
@@ -112,7 +126,7 @@ class BattingControlsOverlay extends StatelessWidget {
                         ),
                         const SizedBox(height: 6),
 
-                        // Contact and Power swing buttons (support hold-to-load when Load & Fire ON).
+                        // Contact and Power swing buttons (hold-to-load when Load & Fire ON).
                         Row(
                           children: [
                             Expanded(
@@ -207,11 +221,11 @@ class _SwingActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final child = Container(
-      height: 34,
+      height: 36,
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(3),
-        border: Border.all(color: const Color(0x66FFFFFF)),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: const Color(0x77FFFFFF)),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -221,7 +235,7 @@ class _SwingActionButton extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Colors.white,
-              fontSize: 10,
+              fontSize: 10.5,
               fontWeight: FontWeight.w900,
             ),
           ),
@@ -247,11 +261,7 @@ class _SwingActionButton extends StatelessWidget {
       );
     }
 
-    return InkWell(
-      key: buttonKey,
-      onTap: onSwing,
-      child: child,
-    );
+    return InkWell(key: buttonKey, onTap: onSwing, child: child);
   }
 }
 
@@ -331,11 +341,11 @@ class _BattingReticlePainter extends CustomPainter {
     final pxPerFt = game.projection.scaleAt(0.0);
 
     final contactRadiusPx = math.max(
-      12.0,
+      14.0,
       AtBatController.normalReticleRadius * pxPerFt,
     );
     final powerRadiusPx = math.max(
-      8.0,
+      9.0,
       AtBatController.powerReticleRadius * pxPerFt,
     );
 
@@ -347,15 +357,15 @@ class _BattingReticlePainter extends CustomPainter {
         center,
         Paint()
           ..color = const Color(0x66FFE14D)
-          ..strokeWidth = 1.4,
+          ..strokeWidth = 1.6,
       );
     }
 
     final ringColor = isLoaded
         ? const Color(0xFFFFB703)
         : (isPitchInFlight
-              ? const Color(0xEEFFE14D)
-              : const Color(0xCC7CE8FF));
+              ? const Color(0xF0FFE14D)
+              : const Color(0xD87CE8FF));
 
     // Outer contact-swing PCI ring.
     canvas.drawCircle(
@@ -364,7 +374,7 @@ class _BattingReticlePainter extends CustomPainter {
       Paint()
         ..color = ringColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = isLoaded ? 2.8 : 2.0,
+        ..strokeWidth = isLoaded ? 3.2 : 2.4,
     );
 
     // Inner power-swing sweet-spot ring.
@@ -372,16 +382,16 @@ class _BattingReticlePainter extends CustomPainter {
       center,
       powerRadiusPx,
       Paint()
-        ..color = const Color(0xAAFF9F2E)
+        ..color = const Color(0xBBFF9F2E)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4,
+        ..strokeWidth = 1.6,
     );
 
     // Crisp crosshair.
     final crossPaint = Paint()
       ..color = Colors.white
-      ..strokeWidth = 1.6;
-    const arm = 6.0;
+      ..strokeWidth = 1.8;
+    const arm = 7.0;
     canvas.drawLine(
       Offset(center.dx - arm, center.dy),
       Offset(center.dx + arm, center.dy),

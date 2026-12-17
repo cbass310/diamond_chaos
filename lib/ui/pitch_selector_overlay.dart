@@ -1,10 +1,15 @@
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
-import 'package:diamond_chaos/sim/pitch_type.dart';
+import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Bottom-left MVP Pitch Selector (4-Seam, Curveball, Slider, Changeup with
-/// Hitter's Eye color dots), interactive Strike-Zone Target Aim Pad, and live
-/// MVP Pitch Accuracy Meter.
+import 'hud_safe_frame.dart';
+
+/// Context-aware bottom-left MVP Pitch Selector (4-Seam, Curveball, Slider,
+/// Changeup with Hitter's Eye color dots), interactive Strike-Zone Target Aim
+/// Pad, and live MVP Pitch Accuracy Meter.
+///
+/// Hidden whenever the user is batting (`cpuPitchingEnabled` or once the pitch
+/// is in flight / in play).
 class PitchSelectorOverlay extends StatelessWidget {
   const PitchSelectorOverlay({required this.game, super.key});
 
@@ -15,23 +20,31 @@ class PitchSelectorOverlay extends StatelessWidget {
     return ValueListenableBuilder<GameHudState>(
       valueListenable: game.hudState,
       builder: (context, state, _) {
+        final isVisible =
+            !state.cpuPitchingEnabled &&
+            !state.isGameOver &&
+            state.phase == AtBatPhase.selectingPitch;
+        if (!isVisible) {
+          return const SizedBox.shrink();
+        }
+
         final enabled = state.canSelectPitch;
-        return SafeArea(
+        return HudSafeFrame(
           child: Align(
             alignment: Alignment.bottomLeft,
             child: Padding(
-              padding: const EdgeInsets.only(left: 10, bottom: 10),
+              padding: const EdgeInsets.only(bottom: 42),
               child: Opacity(
-                opacity: enabled ? 1.0 : 0.65,
+                opacity: enabled ? 1.0 : 0.70,
                 child: Container(
                   key: const Key('pitch_selector_panel'),
-                  width: 268,
+                  width: 266,
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0xEE18263A), Color(0xF20C1420)],
+                      colors: [Color(0xEE18263A), Color(0xF50B1320)],
                     ),
                     border: Border.all(
                       color: enabled
@@ -39,12 +52,12 @@ class PitchSelectorOverlay extends StatelessWidget {
                           : const Color(0xFF3A4D66),
                       width: 2,
                     ),
-                    borderRadius: BorderRadius.circular(5),
+                    borderRadius: BorderRadius.circular(6),
                     boxShadow: const [
                       BoxShadow(
-                        color: Color(0x99000000),
-                        offset: Offset(2, 2),
-                        blurRadius: 4,
+                        color: Color(0xAA000000),
+                        offset: Offset(0, 3),
+                        blurRadius: 8,
                       ),
                     ],
                   ),
@@ -61,7 +74,7 @@ class PitchSelectorOverlay extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: Color(0xFF8AE2FF),
-                                fontSize: 9,
+                                fontSize: 9.5,
                                 fontWeight: FontWeight.w900,
                                 letterSpacing: 0.8,
                               ),
@@ -72,7 +85,7 @@ class PitchSelectorOverlay extends StatelessWidget {
                               'ACC ${(state.lastPitchAccuracy! * 100).round()}%',
                               style: const TextStyle(
                                 color: Color(0xFFFFE566),
-                                fontSize: 9,
+                                fontSize: 9.5,
                                 fontWeight: FontWeight.w900,
                                 fontFamily: 'monospace',
                               ),
@@ -127,15 +140,13 @@ class PitchSelectorOverlay extends StatelessWidget {
                             foregroundColor: Colors.white,
                             padding: EdgeInsets.zero,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(3),
+                              borderRadius: BorderRadius.circular(4),
                             ),
                           ),
                           child: Text(
                             state.isWindingUp
                                 ? 'WINDING UP...'
-                                : (enabled
-                                      ? 'THROW ${_shortPitchLabel(state.selectedPitch)} [ENTER]'
-                                      : 'PITCH IN PLAY'),
+                                : 'THROW ${_shortPitchLabel(state.selectedPitch)} [ENTER]',
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 10,
@@ -193,7 +204,7 @@ class _PitchOptionButton extends StatelessWidget {
       key: Key('pitch_btn_${pitch.name}'),
       onTap: enabled ? onTap : null,
       child: Container(
-        width: 92,
+        width: 91,
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
         decoration: BoxDecoration(
           color: selected ? const Color(0xFF23538A) : const Color(0xFF162334),
@@ -271,8 +282,10 @@ class _PitchTargetPad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dotX = (((targetX / 1.15) + 1.0) * 0.5 * _padW).clamp(4.0, _padW - 4.0);
-    final dotY = ((1.0 - ((targetZ - 1.2) / 2.6)) * _padH).clamp(4.0, _padH - 4.0);
+    final dotX =
+        (((targetX / 1.15) + 1.0) * 0.5 * _padW).clamp(4.0, _padW - 4.0);
+    final dotY =
+        ((1.0 - ((targetZ - 1.2) / 2.6)) * _padH).clamp(4.0, _padH - 4.0);
 
     return GestureDetector(
       key: const Key('pitch_target_pad'),
@@ -288,7 +301,6 @@ class _PitchTargetPad extends StatelessWidget {
         ),
         child: Stack(
           children: [
-            // Inner strike zone wireframe box.
             Positioned(
               left: 9,
               right: 9,
@@ -300,7 +312,6 @@ class _PitchTargetPad extends StatelessWidget {
                 ),
               ),
             ),
-            // Target aim dot.
             Positioned(
               left: dotX - 4,
               top: dotY - 4,
@@ -348,7 +359,8 @@ class _PitchAccuracyMeter extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final w = constraints.maxWidth;
-              final markerX = (value.clamp(0.0, 1.0) * (w - 4)).clamp(0.0, w - 4);
+              final markerX =
+                  (value.clamp(0.0, 1.0) * (w - 4)).clamp(0.0, w - 4);
               return Stack(
                 children: [
                   Container(

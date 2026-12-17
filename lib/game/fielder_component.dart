@@ -17,6 +17,9 @@ class FielderComponent extends Component {
     this.jerseyColor = const ui.Color(0xFFD13434),
     this.jerseyShadowColor = const ui.Color(0xFF911E1E),
     this.capColor = const ui.Color(0xFF1A2E66),
+    this.jerseyColorCallback,
+    this.jerseyShadowColorCallback,
+    this.capColorCallback,
     super.priority = 8,
   });
 
@@ -26,6 +29,9 @@ class FielderComponent extends Component {
   final ui.Color jerseyColor;
   final ui.Color jerseyShadowColor;
   final ui.Color capColor;
+  final ui.Color Function()? jerseyColorCallback;
+  final ui.Color Function()? jerseyShadowColorCallback;
+  final ui.Color Function()? capColorCallback;
 
   FielderState get state => fieldingController.fielderAt(position);
 
@@ -39,7 +45,17 @@ class FielderComponent extends Component {
 
     final feetPos = projection.projectVec3Offset(worldPos);
     final scale = projection.scaleAt(worldPos.y);
-    final u = (scale * 0.72).clamp(1.6, 8.5);
+    final u = (scale * 0.86).clamp(2.2, 10.5);
+
+    final activeJersey = jerseyColorCallback?.call() ?? jerseyColor;
+    final activeShadow = jerseyShadowColorCallback?.call() ?? jerseyShadowColor;
+    final activeCap = capColorCallback?.call() ?? capColor;
+
+    final outlinePaint = ui.Paint()
+      ..color = const ui.Color(0xDD111622)
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = math.max(0.85, u * 0.13)
+      ..strokeJoin = ui.StrokeJoin.round;
 
     final isActive = fieldingController.activeFielder == position &&
         fieldingController.phase != FieldingPhase.idle;
@@ -48,114 +64,166 @@ class FielderComponent extends Component {
     // 1. Active / ball-holder ground ring underfoot for clear visual feedback.
     if (isActive || isHolder) {
       final ringColor = isHolder
-          ? const ui.Color(0xEEFFE047)
-          : const ui.Color(0xCC56E0FF);
+          ? const ui.Color(0xF0FFE047)
+          : const ui.Color(0xD656E0FF);
       canvas.drawOval(
         ui.Rect.fromCenter(
           center: ui.Offset(feetPos.dx, feetPos.dy + u * 0.2),
-          width: u * 6.2,
+          width: u * 6.4,
           height: u * 2.1,
         ),
         ui.Paint()
           ..color = ringColor
           ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = math.max(1.2, u * 0.32),
+          ..strokeWidth = math.max(1.4, u * 0.32),
       );
     }
 
-    // 2. Ground drop shadow.
+    // 2. Grounded elliptical drop shadow.
     canvas.drawOval(
       ui.Rect.fromCenter(
         center: ui.Offset(feetPos.dx, feetPos.dy + u * 0.2),
-        width: u * 4.4,
-        height: u * 1.4,
+        width: u * 4.8,
+        height: u * 1.45,
       ),
-      ui.Paint()..color = const ui.Color(0x660B140C),
+      ui.Paint()..color = const ui.Color(0x6C0B140C),
     );
 
     final isRunning = fielder.actionState == FielderActionState.pursuing ||
         fielder.actionState == FielderActionState.coveringBase;
-    final stride = isRunning ? math.sin(fielder.animTime * 16.0) * u * 0.85 : 0.0;
+    final stride = isRunning ? math.sin(fielder.animTime * 16.0) * u * 0.90 : 0.0;
     final bob = isRunning ? math.sin(fielder.animTime * 32.0).abs() * u * 0.35 : 0.0;
 
     final cx = feetPos.dx;
     final baseY = feetPos.dy - bob;
 
-    // 3. Cleats & shaded baseball pants.
+    // 3. Cleats, white socks + team stirrups, and shaded baseball pants.
     final cleatPaint = ui.Paint()..color = const ui.Color(0xFF1A1F28);
-    canvas.drawRect(
-      ui.Rect.fromLTWH(cx - u * 1.25 - stride * 0.3, baseY - u * 0.8, u * 0.95, u * 0.8),
-      cleatPaint,
-    );
-    canvas.drawRect(
-      ui.Rect.fromLTWH(cx + u * 0.3 + stride * 0.3, baseY - u * 0.8, u * 0.95, u * 0.8),
-      cleatPaint,
-    );
+    final leftFootX = cx - u * 0.80 - stride * 0.32;
+    final rightFootX = cx + u * 0.80 + stride * 0.32;
 
-    final pantLight = ui.Paint()..color = const ui.Color(0xFFF0EEE6);
-    final pantShadow = ui.Paint()..color = const ui.Color(0xFFC4C2B8);
-    canvas.drawRect(
-      ui.Rect.fromLTWH(cx - u * 1.25, baseY - u * 2.9, u * 0.95, u * 2.15),
-      pantLight,
-    );
-    canvas.drawRect(
-      ui.Rect.fromLTWH(cx + u * 0.3, baseY - u * 2.9, u * 0.95, u * 2.15),
-      pantShadow,
-    );
+    for (final fx in [leftFootX, rightFootX]) {
+      final cleat = ui.RRect.fromRectAndRadius(
+        ui.Rect.fromLTWH(fx - u * 0.50, baseY - u * 0.72, u * 1.00, u * 0.72),
+        ui.Radius.circular(u * 0.18),
+      );
+      canvas.drawRRect(cleat, cleatPaint);
+      // Stirrup sock band.
+      canvas.drawRect(
+        ui.Rect.fromLTWH(fx - u * 0.42, baseY - u * 1.38, u * 0.84, u * 0.68),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      );
+      canvas.drawRect(
+        ui.Rect.fromLTWH(fx - u * 0.42, baseY - u * 1.38, u * 0.24, u * 0.68),
+        ui.Paint()..color = activeCap,
+      );
+      canvas.drawRect(
+        ui.Rect.fromLTWH(fx + u * 0.18, baseY - u * 1.38, u * 0.24, u * 0.68),
+        ui.Paint()..color = activeCap,
+      );
+    }
 
-    // 4. Layered 32-bit shaded jersey torso.
+    final leftPant = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx - u * 1.30, baseY - u * 3.15, u * 1.02, u * 1.85),
+      ui.Radius.circular(u * 0.18),
+    );
+    final rightPant = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx + u * 0.28, baseY - u * 3.15, u * 1.02, u * 1.85),
+      ui.Radius.circular(u * 0.18),
+    );
+    canvas.drawRRect(leftPant, ui.Paint()..color = const ui.Color(0xFFF3F1E9));
+    canvas.drawRRect(rightPant, ui.Paint()..color = const ui.Color(0xFFC8C5BC));
+    canvas.drawRRect(leftPant, outlinePaint);
+    canvas.drawRRect(rightPant, outlinePaint);
+
+    // 4. Layered 32-bit shaded jersey torso & belt.
     final torsoRect = ui.Rect.fromLTWH(
-      cx - u * 1.55,
-      baseY - u * 5.5,
-      u * 3.1,
-      u * 2.7,
+      cx - u * 1.65,
+      baseY - u * 5.85,
+      u * 3.30,
+      u * 2.80,
+    );
+    final torsoRRect = ui.RRect.fromRectAndRadius(
+      torsoRect,
+      ui.Radius.circular(u * 0.36),
     );
     canvas.drawRRect(
-      ui.RRect.fromRectAndRadius(torsoRect, ui.Radius.circular(u * 0.3)),
+      torsoRRect,
       ui.Paint()
         ..shader = ui.Gradient.linear(
           torsoRect.topLeft,
           torsoRect.bottomRight,
-          [jerseyColor, jerseyShadowColor],
+          [activeJersey, activeShadow],
         ),
     );
     canvas.drawRect(
-      ui.Rect.fromLTWH(cx - u * 1.4, baseY - u * 5.45, u * 2.8, u * 0.4),
+      ui.Rect.fromLTWH(cx - u * 1.45, baseY - u * 5.75, u * 2.90, u * 0.40),
       ui.Paint()..color = const ui.Color(0x36FFFFFF),
     );
+    canvas.drawRRect(torsoRRect, outlinePaint);
+    canvas.drawRect(
+      ui.Rect.fromLTWH(cx - u * 1.55, baseY - u * 3.25, u * 3.10, u * 0.36),
+      ui.Paint()..color = activeCap,
+    );
 
-    // 5. Glove arm & throwing arm (raises sharply during throw!).
+    // 5. Sleeve-striped throwing arm & glove arm with two-tone leather mitt.
     final throwArmLift = fielder.actionState == FielderActionState.throwing
-        ? u * 2.1 * math.max(0.0, 1.0 - fielder.animTime * 2.5)
-        : (isHolder ? u * 0.9 : 0.0);
+        ? u * 2.2 * math.max(0.0, 1.0 - fielder.animTime * 2.5)
+        : (isHolder ? u * 0.95 : 0.0);
 
-    canvas.drawRect(
-      ui.Rect.fromLTWH(cx - u * 2.35, baseY - u * 5.1 - throwArmLift, u * 0.85, u * 1.8),
-      ui.Paint()..color = jerseyColor,
+    final throwArm = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx - u * 2.50, baseY - u * 5.45 - throwArmLift, u * 0.92, u * 1.85),
+      ui.Radius.circular(u * 0.25),
     );
+    canvas.drawRRect(throwArm, ui.Paint()..color = activeJersey);
     canvas.drawRect(
-      ui.Rect.fromLTWH(cx + u * 1.5, baseY - u * 5.0, u * 0.85, u * 1.6),
-      ui.Paint()..color = jerseyShadowColor,
+      ui.Rect.fromLTWH(cx - u * 2.48, baseY - u * 4.45 - throwArmLift, u * 0.88, u * 0.25),
+      ui.Paint()..color = activeCap,
     );
-    // Leather glove.
+    canvas.drawRRect(throwArm, outlinePaint);
+
+    final gloveArm = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx + u * 1.58, baseY - u * 5.35, u * 0.92, u * 1.65),
+      ui.Radius.circular(u * 0.25),
+    );
+    canvas.drawRRect(gloveArm, ui.Paint()..color = activeShadow);
+    canvas.drawRRect(gloveArm, outlinePaint);
+
+    // Leather glove with tan pocket highlight.
+    final gloveCenter = ui.Offset(cx + u * 2.08, baseY - u * 3.55);
+    final gloveR = math.max(1.6, u * 0.74);
     canvas.drawCircle(
-      ui.Offset(cx + u * 1.95, baseY - u * 3.4),
-      math.max(1.4, u * 0.65),
+      gloveCenter,
+      gloveR,
       ui.Paint()..color = const ui.Color(0xFF7B441C),
     );
-
-    // 6. Shaded skin head & cap.
     canvas.drawCircle(
-      ui.Offset(cx, baseY - u * 6.45),
-      math.max(1.8, u * 0.95),
-      ui.Paint()..color = const ui.Color(0xFFF0BE92),
+      gloveCenter + ui.Offset(-gloveR * 0.18, -gloveR * 0.18),
+      gloveR * 0.45,
+      ui.Paint()..color = const ui.Color(0xFFB3703B),
     );
-    canvas.drawRRect(
-      ui.RRect.fromRectAndRadius(
-        ui.Rect.fromLTWH(cx - u * 1.1, baseY - u * 7.65, u * 2.2, u * 0.95),
-        ui.Radius.circular(u * 0.3),
-      ),
-      ui.Paint()..color = capColor,
+    canvas.drawCircle(gloveCenter, gloveR, outlinePaint);
+
+    // 6. Shaded skin head & fitted cap with angled bill.
+    final headCenter = ui.Offset(cx, baseY - u * 6.75);
+    final headR = math.max(2.0, u * 1.00);
+    canvas.drawCircle(
+      headCenter,
+      headR,
+      ui.Paint()..color = const ui.Color(0xFFF2C296),
+    );
+    canvas.drawCircle(headCenter, headR, outlinePaint);
+
+    final capCrown = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx - u * 1.18, baseY - u * 8.00, u * 2.36, u * 1.02),
+      ui.Radius.circular(u * 0.40),
+    );
+    canvas.drawRRect(capCrown, ui.Paint()..color = activeCap);
+    canvas.drawRRect(capCrown, outlinePaint);
+    canvas.drawRect(
+      ui.Rect.fromLTWH(cx - u * 1.35, baseY - u * 7.12, u * 2.70, u * 0.34),
+      ui.Paint()
+        ..color = ui.Color.lerp(activeCap, const ui.Color(0xFF060A14), 0.35)!,
     );
   }
 }
@@ -168,6 +236,8 @@ class BatterRunnerComponent extends Component {
     required this.fieldingController,
     this.jerseyColor = const ui.Color(0xFF1F5EAD),
     this.helmetColor = const ui.Color(0xFF112C59),
+    this.jerseyColorCallback,
+    this.helmetColorCallback,
     super.priority = 12,
   });
 
@@ -175,6 +245,8 @@ class BatterRunnerComponent extends Component {
   final FieldingController fieldingController;
   final ui.Color jerseyColor;
   final ui.Color helmetColor;
+  final ui.Color Function()? jerseyColorCallback;
+  final ui.Color Function()? helmetColorCallback;
 
   double _runClock = 0.0;
 
@@ -202,7 +274,14 @@ class BatterRunnerComponent extends Component {
 
     final feetPos = projection.projectVec3Offset(pos);
     final scale = projection.scaleAt(pos.y);
-    final u = (scale * 0.64).clamp(2.4, 9.0);
+    final u = (scale * 0.80).clamp(2.4, 10.0);
+
+    final activeJersey = jerseyColorCallback?.call() ?? jerseyColor;
+    final activeHelmet = helmetColorCallback?.call() ?? helmetColor;
+    final outlinePaint = ui.Paint()
+      ..color = const ui.Color(0xDD111622)
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = math.max(0.9, u * 0.13);
 
     final stride = fieldingController.runnerReachedFirst
         ? 0.0
@@ -212,44 +291,49 @@ class BatterRunnerComponent extends Component {
     canvas.drawOval(
       ui.Rect.fromCenter(
         center: ui.Offset(feetPos.dx, feetPos.dy + u * 0.2),
-        width: u * 4.4,
-        height: u * 1.3,
+        width: u * 4.8,
+        height: u * 1.4,
       ),
-      ui.Paint()..color = const ui.Color(0x66120E08),
+      ui.Paint()..color = const ui.Color(0x6C120E08),
     );
 
     final cx = feetPos.dx;
     final baseY = feetPos.dy;
 
-    // Legs & pants.
+    // Legs, stirrups & pants.
+    final leg1 = ui.Rect.fromLTWH(cx - u * 1.15 - stride * 0.35, baseY - u * 2.85, u * 0.95, u * 2.15);
+    final leg2 = ui.Rect.fromLTWH(cx + u * 0.20 + stride * 0.35, baseY - u * 2.85, u * 0.95, u * 2.15);
+    canvas.drawRect(leg1, ui.Paint()..color = const ui.Color(0xFFF4F2EA));
+    canvas.drawRect(leg2, ui.Paint()..color = const ui.Color(0xFFC8C6BC));
     canvas.drawRect(
-      ui.Rect.fromLTWH(cx - u * 1.1 - stride * 0.35, baseY - u * 2.6, u * 0.9, u * 2.6),
-      ui.Paint()..color = const ui.Color(0xFFF2F0E8),
+      ui.Rect.fromLTWH(leg1.left, baseY - u * 0.85, leg1.width, u * 0.45),
+      ui.Paint()..color = activeHelmet,
     );
     canvas.drawRect(
-      ui.Rect.fromLTWH(cx + u * 0.2 + stride * 0.35, baseY - u * 2.6, u * 0.9, u * 2.6),
-      ui.Paint()..color = const ui.Color(0xFFC8C6BC),
+      ui.Rect.fromLTWH(leg2.left, baseY - u * 0.85, leg2.width, u * 0.45),
+      ui.Paint()..color = activeHelmet,
     );
+    canvas.drawRect(leg1, outlinePaint);
+    canvas.drawRect(leg2, outlinePaint);
 
     // Jersey & batting helmet.
-    canvas.drawRRect(
-      ui.RRect.fromRectAndRadius(
-        ui.Rect.fromLTWH(cx - u * 1.45, baseY - u * 5.2, u * 2.9, u * 2.7),
-        ui.Radius.circular(u * 0.3),
-      ),
-      ui.Paint()..color = jerseyColor,
+    final torso = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx - u * 1.55, baseY - u * 5.55, u * 3.10, u * 2.75),
+      ui.Radius.circular(u * 0.34),
     );
-    canvas.drawCircle(
-      ui.Offset(cx, baseY - u * 6.1),
-      math.max(1.8, u * 0.92),
-      ui.Paint()..color = const ui.Color(0xFFF0BE92),
+    canvas.drawRRect(torso, ui.Paint()..color = activeJersey);
+    canvas.drawRRect(torso, outlinePaint);
+
+    final headCenter = ui.Offset(cx, baseY - u * 6.45);
+    final headR = math.max(1.9, u * 0.96);
+    canvas.drawCircle(headCenter, headR, ui.Paint()..color = const ui.Color(0xFFF2C296));
+    canvas.drawCircle(headCenter, headR, outlinePaint);
+
+    final helmet = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(cx - u * 1.22, baseY - u * 7.65, u * 2.44, u * 1.12),
+      ui.Radius.circular(u * 0.45),
     );
-    canvas.drawRRect(
-      ui.RRect.fromRectAndRadius(
-        ui.Rect.fromLTWH(cx - u * 1.1, baseY - u * 7.25, u * 2.2, u * 1.05),
-        ui.Radius.circular(u * 0.4),
-      ),
-      ui.Paint()..color = helmetColor,
-    );
+    canvas.drawRRect(helmet, ui.Paint()..color = activeHelmet);
+    canvas.drawRRect(helmet, outlinePaint);
   }
 }

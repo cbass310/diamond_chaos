@@ -388,11 +388,31 @@ class DiamondChaosGame extends FlameGame {
       size: size.x > 0.0 && size.y > 0.0 ? size.clone() : Vector2(1280, 720),
     );
 
-    pitcherComponent = PitcherComponent(projection: projection);
+    ui.Color shadeOf(int hex) => ui.Color.lerp(
+          ui.Color(hex),
+          const ui.Color(0xFF0A0E17),
+          0.32,
+        )!;
+
+    pitcherComponent = PitcherComponent(
+      projection: projection,
+      jerseyColorCallback: () =>
+          ui.Color(gameController.fieldingTeam.primaryColorHex),
+      jerseyShadowColorCallback: () =>
+          shadeOf(gameController.fieldingTeam.primaryColorHex),
+      capColorCallback: () =>
+          ui.Color(gameController.fieldingTeam.secondaryColorHex),
+    );
 
     batterComponent = BatterComponent(
       projection: projection,
       handedness: controller.batterHandedness,
+      jerseyColorCallback: () =>
+          ui.Color(gameController.battingTeam.primaryColorHex),
+      jerseyShadowColorCallback: () =>
+          shadeOf(gameController.battingTeam.primaryColorHex),
+      helmetColorCallback: () =>
+          ui.Color(gameController.battingTeam.secondaryColorHex),
     );
 
     fielderComponents = [
@@ -401,6 +421,12 @@ class DiamondChaosGame extends FlameGame {
           projection: projection,
           fieldingController: fieldingController,
           position: pos,
+          jerseyColorCallback: () =>
+              ui.Color(gameController.fieldingTeam.primaryColorHex),
+          jerseyShadowColorCallback: () =>
+              shadeOf(gameController.fieldingTeam.primaryColorHex),
+          capColorCallback: () =>
+              ui.Color(gameController.fieldingTeam.secondaryColorHex),
         ),
     ];
 
@@ -416,6 +442,10 @@ class DiamondChaosGame extends FlameGame {
     runnerComponent = BatterRunnerComponent(
       projection: projection,
       fieldingController: fieldingController,
+      jerseyColorCallback: () =>
+          ui.Color(gameController.battingTeam.primaryColorHex),
+      helmetColorCallback: () =>
+          ui.Color(gameController.battingTeam.secondaryColorHex),
     );
 
     baseballComponent = BaseballComponent(

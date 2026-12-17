@@ -192,6 +192,17 @@ void main() {
           game.fieldingController.phase,
           equals(FieldingPhase.trackingBall),
         );
+        expect(find.byKey(const Key('fielding_overlay_panel')), findsOneWidget);
+        expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
+        expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+
+        // Toggle Assisted Fielding OFF then back ON while fielding is active.
+        await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
+        await tester.pump();
+        expect(game.fieldingController.assistedFielding, isFalse);
+        await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
+        await tester.pump();
+        expect(game.fieldingController.assistedFielding, isTrue);
 
         // 4. Advance simulation until assisted fielder scoops the grounder -> Hold-to-Throw meter appears!
         for (var i = 0;
@@ -267,18 +278,17 @@ void main() {
           ),
           windupDuration: 0.30,
           autoAdvanceDelay: null,
+          cpuPitchingEnabled: true,
+          cpuPitchDelay: 99.0,
         );
 
         await tester.pumpWidget(DiamondChaosApp(game: game));
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Toggle Assisted Fielding OFF then back ON via UI chip.
-        await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
-        await tester.pump();
-        expect(game.fieldingController.assistedFielding, isFalse);
-        await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
-        await tester.pump();
-        expect(game.fieldingController.assistedFielding, isTrue);
+        // When user is batting (CPU pitching), PitchSelector and Fielding are hidden.
+        expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
+        expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
+        expect(find.byKey(const Key('batting_controls_panel')), findsOneWidget);
 
         // Toggle HR Derby ON and verify Scorebug shows DERBY badge.
         await tester.tap(find.byKey(const Key('hr_derby_toggle')));

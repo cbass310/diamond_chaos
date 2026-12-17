@@ -5,23 +5,27 @@ import 'package:diamond_chaos/sim/vec3.dart';
 import 'package:flame/components.dart';
 
 /// 2.5D pinhole perspective projection with smooth camera interpolation
-/// between the behind-the-catcher batting view (`cameraBlend == 0.0`) and a
+/// between a low behind-the-catcher batting view (`cameraBlend == 0.0`) and a
 /// high broadcast fielding view (`cameraBlend == 1.0`) when `ballInPlay` is active.
 ///
-/// Maps 3D world coordinates in **feet** (`x` left/right from home plate,
-/// `y` distance toward center field with pitcher's mound at `60.5`,
-/// `z` height above ground) to 2D Flame screen coordinates and perspective scale
-/// (pixels per foot).
+/// In the batting view, the camera sits right behind the catcher (`y = -14.2 ft`,
+/// `z = 5.4 ft`) with a tightened focal length so the pitcher's mound is framed
+/// dead-center and the strike zone spans ~18–21% of screen height in the
+/// lower-middle of the viewport.
+///
+/// All world coordinates are measured in **feet** (`x` left/right from home
+/// plate, `y` distance toward center field with pitcher's mound at `60.5`,
+/// `z` height above ground).
 class FieldProjection {
   FieldProjection({
     required Vector2 viewportSize,
-    double cameraY = -24.0,
-    double cameraZ = 18.0,
-    double horizonFraction = 0.28,
-    this.fieldingCameraY = -62.0,
-    this.fieldingCameraZ = 54.0,
+    double cameraY = -14.2,
+    double cameraZ = 5.4,
+    double horizonFraction = 0.37,
+    this.fieldingCameraY = -66.0,
+    this.fieldingCameraZ = 56.0,
     this.fieldingHorizonFraction = 0.16,
-    this.fieldingFocalScale = 0.94,
+    this.fieldingFocalScale = 1.0,
     this.cameraTransitionSpeed = 4.2,
     this.minDepth = 1.0,
   }) : assert(cameraY < 0.0, 'cameraY must sit behind home plate (< 0)'),
@@ -32,7 +36,7 @@ class FieldProjection {
        battingHorizonFraction = horizonFraction,
        _viewportSize = viewportSize.clone();
 
-  /// Behind-the-catcher batting camera coordinates (feet) and horizon fraction.
+  /// Low behind-the-catcher batting camera coordinates (feet) and horizon fraction.
   final double battingCameraY;
   final double battingCameraZ;
   final double battingHorizonFraction;
@@ -56,10 +60,10 @@ class FieldProjection {
   /// Current viewport size in logical pixels.
   Vector2 get viewportSize => _viewportSize.clone();
 
-  /// Current camera interpolation factor (`0.0` = batting, `1.0` = high broadcast fielding).
+  /// Current camera interpolation factor (`0.0` = low batting, `1.0` = high broadcast fielding).
   double get cameraBlend => _cameraBlend;
 
-  /// Target camera interpolation factor (`0.0` = batting, `1.0` = high broadcast fielding).
+  /// Target camera interpolation factor (`0.0` = low batting, `1.0` = high broadcast fielding).
   double get targetCameraBlend => _targetCameraBlend;
 
   /// Smoothstep-eased blend weight for silky camera motion.
@@ -79,7 +83,7 @@ class FieldProjection {
       _lerp(battingHorizonFraction, fieldingHorizonFraction, _easedBlend);
 
   /// Sets whether the camera should smoothly transition to the high broadcast
-  /// fielding view (`true`) or return to the behind-the-catcher batting view (`false`).
+  /// fielding view (`true`) or return to the low behind-the-catcher batting view (`false`).
   void setFieldingView(bool active) {
     _targetCameraBlend = active ? 1.0 : 0.0;
   }
@@ -120,11 +124,15 @@ class FieldProjection {
     _viewportSize = size.clone();
   }
 
-  /// Perspective focal length in pixels, scaled smoothly between batting and
-  /// high broadcast fielding views.
+  /// Perspective focal length in pixels, tightening during pitching/batting so
+  /// the strike zone occupies ~18–22% of screen height, and widening smoothly
+  /// in the high broadcast fielding camera to frame both foul poles.
   double get focalLength {
-    final baseFocal = math.min(_viewportSize.x * 0.48, _viewportSize.y * 0.90);
-    return baseFocal * _lerp(1.0, fieldingFocalScale, _easedBlend);
+    final battingFocal = math.min(_viewportSize.x * 0.96, _viewportSize.y * 1.44);
+    final fieldingFocal =
+        math.min(_viewportSize.x * 0.48, _viewportSize.y * 0.88) *
+        fieldingFocalScale;
+    return _lerp(battingFocal, fieldingFocal, _easedBlend);
   }
 
   /// Screen `y` coordinate of the vanishing horizon line in pixels.
