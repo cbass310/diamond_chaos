@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/input/gamepad_controller.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_config.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
@@ -20,12 +23,13 @@ typedef ExhibitionGameFactory =
     );
 
 /// Root widget for Diamond Chaos orchestrating the complete Phase 2 exhibition
-/// navigation flow:
+/// navigation flow and native gamepad controller lifecycle:
 /// **Pre-Game Matchup → 9-Inning Game → Post-Game Box Score → Rematch / Matchup**.
 class DiamondChaosApp extends StatefulWidget {
   const DiamondChaosApp({
     this.game,
     this.gameFactory,
+    this.gamepadController,
     this.simSeed,
     super.key,
   });
@@ -37,6 +41,9 @@ class DiamondChaosApp extends StatefulWidget {
   /// (used for deterministic integration testing or custom presets).
   final ExhibitionGameFactory? gameFactory;
 
+  /// Optional injected [DiamondGamepadController] (useful for widget tests).
+  final DiamondGamepadController? gamepadController;
+
   /// Optional deterministic seed forwarded to [PreGameScreen] `SIM GAME`.
   final int? simSeed;
 
@@ -46,6 +53,29 @@ class DiamondChaosApp extends StatefulWidget {
 
 class _DiamondChaosAppState extends State<DiamondChaosApp> {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  late final DiamondGamepadController _gamepadController;
+  late final bool _ownsGamepadController;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.gamepadController != null) {
+      _gamepadController = widget.gamepadController!;
+      _ownsGamepadController = false;
+    } else {
+      _gamepadController = DiamondGamepadController();
+      _ownsGamepadController = true;
+    }
+    unawaited(_gamepadController.start());
+  }
+
+  @override
+  void dispose() {
+    if (_ownsGamepadController) {
+      unawaited(_gamepadController.dispose());
+    }
+    super.dispose();
+  }
 
   DiamondChaosGame _createExhibitionGame(
     Team awayTeam,
@@ -75,6 +105,7 @@ class _DiamondChaosAppState extends State<DiamondChaosApp> {
   Widget _buildPreGameScreen() {
     return PreGameScreen(
       simSeed: widget.simSeed,
+      gamepadController: _gamepadController,
       onPlayGame: (away, home, ballpark) => _openExhibitionGame(
         awayTeam: away,
         homeTeam: home,
@@ -102,6 +133,7 @@ class _DiamondChaosAppState extends State<DiamondChaosApp> {
     final route = MaterialPageRoute<void>(
       builder: (_) => GameScreen(
         game: liveGame,
+        gamepadController: _gamepadController,
         onGameComplete: (completed, park) => _openPostGame(
           completedGame: completed,
           ballpark: park,
@@ -131,6 +163,7 @@ class _DiamondChaosAppState extends State<DiamondChaosApp> {
       builder: (_) => PostGameScreen(
         gameController: completedGame,
         ballpark: ballpark,
+        gamepadController: _gamepadController,
         onRematch: () => _openExhibitionGame(
           awayTeam: completedGame.awayTeam,
           homeTeam: completedGame.homeTeam,
@@ -177,6 +210,7 @@ class _DiamondChaosAppState extends State<DiamondChaosApp> {
       home: initialGame != null
           ? GameScreen(
               game: initialGame,
+              gamepadController: _gamepadController,
               onGameComplete: (completed, park) => _openPostGame(
                 completedGame: completed,
                 ballpark: park,

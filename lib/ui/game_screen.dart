@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/input/gamepad_controller.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_config.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
@@ -12,18 +15,17 @@ import 'pitch_selector_overlay.dart';
 import 'post_game_screen.dart';
 import 'scorebug_overlay.dart';
 
-/// Hosts the [GameWidget] for [DiamondChaosGame] with full keyboard controls:
-/// - `WASD` / `Arrows`: directional batting reticle (or manual fielder control)
-/// - `1–4`: pitch selection during `selectingPitch`, OR base-target throw
-///   selection (`1B`/`2B`/`3B`/`Home`) during `ballInPlay`
-/// - `I`/`J`/`L`/`M`: diamond base-target throw hotkeys (`2B`/`3B`/`1B`/`Home`)
-/// - `E`: Hold-to-Throw Accuracy Meter (press to charge, release to fire)
-/// - `R` / `Q`: advance / retreat baserunners
-/// - `Space` / `Shift`: Contact / Power swing (supports Load-and-Fire)
-/// - `Enter` / `P`: throw pitch or advance from dead ball
+/// Hosts the [GameWidget] for [DiamondChaosGame] with full keyboard, mouse,
+/// and native gamepad controls:
+/// - `WASD` / `Arrows` / Left Stick: directional batting reticle & pitch aim
+/// - `1–4` / D-Pad / Face Buttons: pitch selection or base-target throws
+/// - `E` / Diamond Face Buttons (`B`=1B, `Y`=2B, `X`=3B, `A`=Home): Hold-to-Throw meter
+/// - `Space` / `Shift` / `A` / `X` / Right Stick Down→Up: Contact, Power & Load-and-Fire swings
+/// - `Enter` / `P` / `A` / `Start`: pitch meter start/stop or dead-ball advance
 class GameScreen extends StatefulWidget {
   const GameScreen({
     this.game,
+    this.gamepadController,
     this.onGameComplete,
     this.autoNavigateOnGameOver = true,
     super.key,
@@ -31,6 +33,9 @@ class GameScreen extends StatefulWidget {
 
   /// Optional pre-constructed game instance (useful for tests or custom parks).
   final DiamondChaosGame? game;
+
+  /// Optional shared native gamepad controller.
+  final DiamondGamepadController? gamepadController;
 
   /// Callback invoked when the 9-inning (or extra-inning) game finishes.
   final void Function(GameController gameController, BallparkConfig ballpark)?
@@ -54,11 +59,27 @@ class _GameScreenState extends State<GameScreen> {
     super.initState();
     _game = widget.game ?? DiamondChaosGame();
     _game.hudState.addListener(_onHudStateChanged);
+    final pad = widget.gamepadController;
+    if (pad != null) {
+      pad.attachGame(_game);
+      _game.onSolidContactHaptic = (exitVelo) {
+        unawaited(pad.rumbleSolidContact(exitVelocityMph: exitVelo));
+      };
+      _game.onHomeRunHaptic = () {
+        unawaited(pad.rumbleHomeRun());
+      };
+    }
     HardwareKeyboard.instance.addHandler(_handleHardwareKeyEvent);
   }
 
   @override
   void dispose() {
+    final pad = widget.gamepadController;
+    if (pad != null) {
+      pad.detachGame(_game);
+      _game.onSolidContactHaptic = null;
+      _game.onHomeRunHaptic = null;
+    }
     _game.hudState.removeListener(_onHudStateChanged);
     HardwareKeyboard.instance.removeHandler(_handleHardwareKeyEvent);
     super.dispose();

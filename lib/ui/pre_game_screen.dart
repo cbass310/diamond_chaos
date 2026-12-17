@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:diamond_chaos/game/ballpark_renderer.dart';
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
+import 'package:diamond_chaos/input/gamepad_controller.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_presets.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
@@ -16,11 +17,14 @@ import 'post_game_screen.dart';
 /// - Live center Ballpark Preview Card rendering the selected stadium via
 ///   [BallparkRenderer] with name and LF/CF/RF dimensions
 /// - Bottom action bar with **Back**, **Sim Game**, and **Play** buttons
+/// - Native gamepad support (D-Pad / Left Stick switches Away/Ballpark/Home,
+///   A / Start launches Play, X runs Sim Game, B goes Back)
 class PreGameScreen extends StatefulWidget {
   const PreGameScreen({
     this.initialAwayIndex = 0,
     this.initialHomeIndex = 1,
     this.initialBallparkIndex = 0,
+    this.gamepadController,
     this.onBack,
     this.onPlayGame,
     this.onSimGameComplete,
@@ -31,6 +35,10 @@ class PreGameScreen extends StatefulWidget {
   final int initialAwayIndex;
   final int initialHomeIndex;
   final int initialBallparkIndex;
+
+  /// Optional shared native gamepad controller for menu navigation.
+  final DiamondGamepadController? gamepadController;
+
   final VoidCallback? onBack;
 
   /// Optional navigation hook invoked when tapping `PLAY BALL`.
@@ -53,7 +61,11 @@ class _PreGameScreenState extends State<PreGameScreen> {
   late int _homeIndex;
   late int _ballparkIndex;
 
+  /// Active gamepad menu focus row: `0` = Away Team, `1` = Ballpark, `2` = Home Team.
+  int _gamepadFocusRow = 0;
+
   late final BallparkRenderer _previewRenderer;
+  GamepadMenuHandler? _menuHandler;
 
   Team get _awayTeam => PresetTeams.all[_awayIndex];
   Team get _homeTeam => PresetTeams.all[_homeIndex];
@@ -70,10 +82,58 @@ class _PreGameScreenState extends State<PreGameScreen> {
       showStrikeZone: false,
       size: Vector2(400, 220),
     );
+    _attachGamepadMenu();
+  }
+
+  void _attachGamepadMenu() {
+    final handler = GamepadMenuHandler(
+      onMoveVertical: (delta) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _gamepadFocusRow = (_gamepadFocusRow + delta + 3) % 3;
+        });
+      },
+      onMoveHorizontal: (delta) {
+        if (!mounted) {
+          return;
+        }
+        switch (_gamepadFocusRow) {
+          case 0:
+            _cycleAway(delta);
+          case 1:
+            _cycleBallpark(delta);
+          case 2:
+            _cycleHome(delta);
+        }
+      },
+      onConfirm: () {
+        if (mounted) {
+          _handlePlay();
+        }
+      },
+      onSecondary: () {
+        if (mounted) {
+          _handleSimGame();
+        }
+      },
+      onBack: () {
+        if (mounted) {
+          _handleBack();
+        }
+      },
+    );
+    _menuHandler = handler;
+    widget.gamepadController?.attachMenu(handler);
   }
 
   @override
   void dispose() {
+    final handler = _menuHandler;
+    if (handler != null) {
+      widget.gamepadController?.detachMenu(handler);
+    }
     _previewRenderer.invalidateCache();
     super.dispose();
   }
@@ -206,15 +266,67 @@ class _PreGameScreenState extends State<PreGameScreen> {
                         ),
                       ),
                     ),
-                    Text(
-                      '${_awayTeam.abbreviation} @ ${_homeTeam.abbreviation}',
-                      key: const Key('matchup_header_summary'),
-                      style: const TextStyle(
-                        color: Color(0xFF8AE2FF),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        fontFamily: 'monospace',
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.gamepadController != null)
+                          ValueListenableBuilder<GamepadConnectionStatus>(
+                            valueListenable:
+                                widget.gamepadController!.connectionStatus,
+                            builder: (context, padStatus, _) {
+                              if (!padStatus.isConnected) {
+                                return const SizedBox.shrink();
+                              }
+                              const focusLabels = ['AWAY', 'PARK', 'HOME'];
+                              return Container(
+                                key: const Key('pre_game_gamepad_badge'),
+                                margin: const EdgeInsets.only(right: 10),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0E261C),
+                                  border: Border.all(
+                                    color: const Color(0xFF39D95A),
+                                    width: 1.4,
+                                  ),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.sports_esports,
+                                      size: 13,
+                                      color: Color(0xFF6EF58B),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'PAD • ${focusLabels[_gamepadFocusRow]}',
+                                      style: const TextStyle(
+                                        color: Color(0xFF9EFFB3),
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        Text(
+                          '${_awayTeam.abbreviation} @ ${_homeTeam.abbreviation}',
+                          key: const Key('matchup_header_summary'),
+                          style: const TextStyle(
+                            color: Color(0xFF8AE2FF),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

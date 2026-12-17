@@ -1,3 +1,4 @@
+import 'package:diamond_chaos/input/gamepad_controller.dart';
 import 'package:diamond_chaos/sim/ballpark_presets.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ class PostGameScreen extends StatefulWidget {
   const PostGameScreen({
     required this.gameController,
     required this.ballpark,
+    this.gamepadController,
     this.onRematch,
     this.onBackToMatchup,
     super.key,
@@ -19,6 +21,7 @@ class PostGameScreen extends StatefulWidget {
 
   final GameController gameController;
   final BallparkConfig ballpark;
+  final DiamondGamepadController? gamepadController;
   final VoidCallback? onRematch;
   final VoidCallback? onBackToMatchup;
 
@@ -28,8 +31,47 @@ class PostGameScreen extends StatefulWidget {
 
 class _PostGameScreenState extends State<PostGameScreen> {
   TeamSide _selectedBoxSide = TeamSide.away;
+  GamepadMenuHandler? _menuHandler;
 
   GameController get _gc => widget.gameController;
+
+  @override
+  void initState() {
+    super.initState();
+    final handler = GamepadMenuHandler(
+      onMoveHorizontal: (_) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _selectedBoxSide = _selectedBoxSide == TeamSide.away
+              ? TeamSide.home
+              : TeamSide.away;
+        });
+      },
+      onConfirm: () {
+        if (mounted) {
+          widget.onRematch?.call();
+        }
+      },
+      onBack: () {
+        if (mounted) {
+          widget.onBackToMatchup?.call();
+        }
+      },
+    );
+    _menuHandler = handler;
+    widget.gamepadController?.attachMenu(handler);
+  }
+
+  @override
+  void dispose() {
+    final handler = _menuHandler;
+    if (handler != null) {
+      widget.gamepadController?.detachMenu(handler);
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

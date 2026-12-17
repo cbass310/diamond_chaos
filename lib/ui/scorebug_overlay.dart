@@ -50,8 +50,8 @@ class ScorebugOverlay extends StatelessWidget {
                 ),
               ),
 
-              // Top-right Statcast telemetry readout (Exit Velocity & Launch Angle)
-              // + live Hitter's Eye pitch-tell badge.
+              // Top-right Statcast telemetry readout (Exit Velocity & Launch Angle),
+              // controller-connected badge, + live Hitter's Eye pitch-tell badge.
               Positioned(
                 top: 10,
                 right: 10,
@@ -60,6 +60,12 @@ class ScorebugOverlay extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _HitMetricsCard(state: state),
+                    if (state.isGamepadConnected) ...[
+                      const SizedBox(height: 5),
+                      _GamepadConnectedBadge(
+                        deviceName: state.connectedGamepadName,
+                      ),
+                    ],
                     if (state.hittersEye.isVisible &&
                         state.hittersEye.color != null) ...[
                       const SizedBox(height: 6),
@@ -206,6 +212,59 @@ class _BroadcastTickerBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _GamepadConnectedBadge extends StatelessWidget {
+  const _GamepadConnectedBadge({this.deviceName});
+
+  final String? deviceName;
+
+  @override
+  Widget build(BuildContext context) {
+    final tooltipText = deviceName != null && deviceName!.trim().isNotEmpty
+        ? 'Controller connected: $deviceName'
+        : 'Controller connected';
+
+    return Tooltip(
+      message: tooltipText,
+      child: Container(
+        key: const Key('gamepad_connected_badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+        decoration: BoxDecoration(
+          color: const Color(0xEC0D1C2B),
+          border: Border.all(color: const Color(0xFF39D95A), width: 1.5),
+          borderRadius: BorderRadius.circular(4),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x99000000),
+              offset: Offset(1, 2),
+              blurRadius: 3,
+            ),
+          ],
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.sports_esports,
+              size: 13,
+              color: Color(0xFF6EF58B),
+            ),
+            SizedBox(width: 5),
+            Text(
+              'PAD READY',
+              style: TextStyle(
+                color: Color(0xFF9EFFB3),
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.7,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -76,6 +76,8 @@ class GameHudState {
     required this.cpuBattingEnabled,
     required this.broadcastTicker,
     required this.isMuted,
+    this.isGamepadConnected = false,
+    this.connectedGamepadName,
     required this.lastSwing,
     required this.lastHitDistanceFt,
     required this.isHomeRun,
@@ -169,6 +171,10 @@ class GameHudState {
   /// Whether synthesized ballpark audio is muted.
   final bool isMuted;
 
+  /// Whether a native gamepad controller is currently detected.
+  final bool isGamepadConnected;
+  final String? connectedGamepadName;
+
   final SwingResult? lastSwing;
   final double? lastHitDistanceFt;
   final bool isHomeRun;
@@ -200,6 +206,8 @@ class DiamondChaosGame extends FlameGame {
     SoundEngine? soundEngine,
     CommentaryEngine? commentaryEngine,
     this.onGameOver,
+    this.onSolidContactHaptic,
+    this.onHomeRunHaptic,
     this.windupDuration = 0.32,
     this.autoAdvanceDelay = 3.2,
     this.pitchMeterSpeed = 2.6,
@@ -254,6 +262,12 @@ class DiamondChaosGame extends FlameGame {
   /// Optional callback fired once when the 9-inning (or extra-inning) game ends.
   final void Function(GameController gameController, BallparkConfig ballpark)?
   onGameOver;
+
+  /// Optional haptic callback invoked on solid bat contact (exit velocity in MPH).
+  void Function(double exitVelocityMph)? onSolidContactHaptic;
+
+  /// Optional haptic callback invoked on Home Runs.
+  void Function()? onHomeRunHaptic;
 
   /// Duration of pitcher windup before ball release (seconds).
   final double windupDuration;
@@ -317,6 +331,9 @@ class DiamondChaosGame extends FlameGame {
   int _lastFatigueMilestone = 100;
   double _deadBallElapsed = 0.0;
 
+  bool _isGamepadConnected = false;
+  String? _connectedGamepadName;
+
   BaserunningController get baserunning => gameController.baserunning;
 
   PitchType get selectedPitch => _selectedPitch;
@@ -343,6 +360,8 @@ class DiamondChaosGame extends FlameGame {
   bool get isHomeRun => _isHomeRun;
   bool get isMuted => soundEngine.isMuted;
   String get broadcastTicker => _broadcastTicker;
+  bool get isGamepadConnected => _isGamepadConnected;
+  String? get connectedGamepadName => _connectedGamepadName;
 
   int get _totalGameHomeRuns {
     final awayHr = gameController
@@ -441,6 +460,28 @@ class DiamondChaosGame extends FlameGame {
   /// Mutes or unmutes synthesized ballpark sound effects.
   void setMuted(bool muted) {
     soundEngine.setMuted(muted);
+    _publishHud();
+  }
+
+  /// Updates controller-connected HUD badge state from [DiamondGamepadController].
+  void setGamepadConnection({required bool connected, String? name}) {
+    if (_isGamepadConnected == connected && _connectedGamepadName == name) {
+      return;
+    }
+    _isGamepadConnected = connected;
+    _connectedGamepadName = name;
+    _publishHud();
+  }
+
+  /// Starts a fresh MVP Pitch Meter sweep from 0.0 (used by gamepad A/Cross start-stop flow).
+  void startPitchMeterSweep() {
+    if (isGameOver ||
+        controller.phase != AtBatPhase.selectingPitch ||
+        _isWindingUp) {
+      return;
+    }
+    _pitchMeterPhase = -math.pi / 2;
+    _pitchMeterValue = 0.0;
     _publishHud();
   }
 
@@ -713,6 +754,7 @@ class DiamondChaosGame extends FlameGame {
     bool powerSwing = false,
     double? aimX,
     double? aimZ,
+    bool? useLoadAndFire,
   }) {
     if (isMounted) {
       batterComponent.triggerSwing(powerSwing: powerSwing);
@@ -733,7 +775,7 @@ class DiamondChaosGame extends FlameGame {
       powerSwing: powerSwing,
       aimX: resolvedAimX,
       aimZ: resolvedAimZ,
-      useLoadAndFire: _loadAndFireEnabled,
+      useLoadAndFire: useLoadAndFire ?? _loadAndFireEnabled,
     );
     _lastSwing = result;
 
@@ -776,6 +818,9 @@ class DiamondChaosGame extends FlameGame {
       // Fair ball in play -> switch camera smoothly to high broadcast fielding view!
       final exitVelo = result.exitVelocityMph ?? 85.0;
       soundEngine.playBatCrack(exitVelocityMph: exitVelo);
+      if (exitVelo >= 82.0) {
+        onSolidContactHaptic?.call(exitVelo);
+      }
       _isHomeRun = false;
       _playResolved = false;
       _barrelCalledThisPlay = false;
@@ -1065,6 +1110,7 @@ class DiamondChaosGame extends FlameGame {
       _derbyLongestHrFt =
           math.max(_derbyLongestHrFt, _lastHitDistanceFt!.round());
       soundEngine.playCrowdRoar();
+      onHomeRunHaptic?.call();
       _broadcastTicker = commentaryEngine.callMoonshotHomeRun(
         batterName: batterName,
         distanceFt: _lastHitDistanceFt!,
@@ -1415,6 +1461,8 @@ class DiamondChaosGame extends FlameGame {
     cpuBattingEnabled: _cpuBattingEnabled,
     broadcastTicker: _broadcastTicker,
     isMuted: soundEngine.isMuted,
+    isGamepadConnected: _isGamepadConnected,
+    connectedGamepadName: _connectedGamepadName,
     lastSwing: _lastSwing,
     lastHitDistanceFt: _lastHitDistanceFt,
     isHomeRun: _isHomeRun,
