@@ -90,7 +90,7 @@ class BatterComponent extends Component {
   /// Triggers a contact or power swing animation.
   void triggerSwing({bool powerSwing = false}) {
     _isPowerSwing = powerSwing;
-    _swingDuration = powerSwing ? 0.20 : 0.22;
+    _swingDuration = powerSwing ? 0.14 : 0.16;
     _followThroughDuration = powerSwing ? 0.44 : 0.34;
     _animState = BatterAnimState.swinging;
     _animTime = 0.0;
@@ -512,34 +512,48 @@ class BatterComponent extends Component {
     final batKnob = handsOrigin - batDir * (u * 0.36);
     final batTip = handsOrigin + batDir * batLength;
 
-    // Swing motion swoosh arc during active swing.
-    if (_animState == BatterAnimState.swinging) {
-      final swooshColor = _isPowerSwing
-          ? ui.Color.from(
-              alpha: (1.0 - animProgress) * 0.90,
-              red: 1.0,
-              green: 0.78,
-              blue: 0.16,
-            )
-          : ui.Color.from(
-              alpha: (1.0 - animProgress) * 0.72,
-              red: 0.80,
-              green: 0.96,
-              blue: 1.0,
-            );
-      final arcRect = ui.Rect.fromCircle(
-        center: handsOrigin,
-        radius: batLength * 0.88,
+    // Fast, crisp multi-layered bat swing arc across home plate!
+    if (_animState == BatterAnimState.swinging ||
+        (_animState == BatterAnimState.followThrough && animProgress < 0.35)) {
+      final fade = _animState == BatterAnimState.swinging
+          ? (1.0 - animProgress * 0.45)
+          : (1.0 - animProgress / 0.35) * 0.55;
+      final outerColor = _isPowerSwing
+          ? ui.Color.from(alpha: fade * 0.85, red: 1.0, green: 0.72, blue: 0.12)
+          : ui.Color.from(alpha: fade * 0.72, red: 0.45, green: 0.92, blue: 1.0);
+      final coreColor = ui.Color.from(
+        alpha: fade * 0.95,
+        red: 1.0,
+        green: 0.99,
+        blue: 0.92,
       );
+      final sweepSpan = _animState == BatterAnimState.swinging ? 1.55 : 1.10;
+      final startAngle = batAngle - (side < 0 ? sweepSpan : -sweepSpan);
+      final sweep = side < 0 ? sweepSpan : -sweepSpan;
+
+      // Outer glowing ribbon trail.
       canvas.drawArc(
-        arcRect,
-        batAngle - (side < 0 ? 1.04 : -1.04),
-        side < 0 ? 1.04 : -1.04,
+        ui.Rect.fromCircle(center: handsOrigin, radius: batLength * 0.88),
+        startAngle,
+        sweep,
         false,
         ui.Paint()
-          ..color = swooshColor
+          ..color = outerColor
           ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = _isPowerSwing ? u * 0.95 : u * 0.58,
+          ..strokeWidth = _isPowerSwing ? u * 1.35 : u * 0.88
+          ..strokeCap = ui.StrokeCap.round,
+      );
+      // Inner white-hot bat-barrel core streak.
+      canvas.drawArc(
+        ui.Rect.fromCircle(center: handsOrigin, radius: batLength * 0.92),
+        batAngle - (side < 0 ? sweepSpan * 0.65 : -sweepSpan * 0.65),
+        side < 0 ? sweepSpan * 0.65 : -sweepSpan * 0.65,
+        false,
+        ui.Paint()
+          ..color = coreColor
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = _isPowerSwing ? u * 0.48 : u * 0.32
+          ..strokeCap = ui.StrokeCap.round,
       );
     }
 

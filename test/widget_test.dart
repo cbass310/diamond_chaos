@@ -25,7 +25,7 @@ void main() {
     expect(find.byKey(const Key('play_game_button')), findsOneWidget);
   });
 
-  testWidgets('GameScreen displays context-aware HUD overlays per phase', (
+  testWidgets('GameScreen displays MVP context-aware overlays with pitch-icon wheel and no corner clutter', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 720);
@@ -39,37 +39,43 @@ void main() {
     await tester.pumpWidget(DiamondChaosApp(game: game));
     await tester.pump(const Duration(milliseconds: 50));
 
-    // 1. Pitching phase: Scorebug, Ticker & Pitch Selector visible; Batting & Fielding hidden.
+    // 1. Pitching phase: Scorebug, Ticker & compact Pitch-Icon Wheel beside strike zone;
+    //    no bottom-left pitch box, no corner swing buttons, no fielding UI.
+    expect(find.byKey(const Key('viewport_16_9_frame')), findsOneWidget);
     expect(find.byKey(const Key('retro_scorebug')), findsOneWidget);
     expect(find.byKey(const Key('broadcast_ticker')), findsOneWidget);
-    expect(find.byKey(const Key('pitch_selector_panel')), findsOneWidget);
-    expect(find.byKey(const Key('pitch_target_pad')), findsOneWidget);
-    expect(find.byKey(const Key('pitch_accuracy_meter')), findsOneWidget);
+    expect(find.byKey(const Key('pitch_icon_wheel')), findsOneWidget);
+    expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
     expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
     expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
 
-    // 2. Pitch in flight (batting): Batting Controls visible; Pitch Selector & Fielding hidden.
+    // 2. Pitch in flight (batting): directional reticle active, NO corner swing buttons,
+    //    NO Hitter's Eye text spoiler on scorebug, pitch wheel & fielding hidden.
     game.startPitch(targetX: 0.0, targetZ: 2.5);
+    game.update(0.10);
     await tester.pump();
     expect(game.controller.phase, equals(AtBatPhase.pitchInFlight));
-    expect(find.byKey(const Key('batting_controls_panel')), findsOneWidget);
-    expect(find.byKey(const Key('load_and_fire_toggle')), findsOneWidget);
-    expect(find.byKey(const Key('hr_derby_toggle')), findsOneWidget);
-    expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
+    expect(game.controller.hittersEye.isVisible, isTrue);
+    expect(find.byKey(const Key('batting_reticle_canvas')), findsOneWidget);
+    expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+    expect(find.byKey(const Key('hitters_eye_badge')), findsNothing);
+    expect(find.byKey(const Key('pitch_icon_wheel')), findsNothing);
     expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
 
-    // 3. Ball in play (fielding): Fielding Overlay visible; Pitch Selector & Batting hidden.
-    game.update(game.controller.activePitch!.flightTime);
+    // 3. Ball in play (fielding): Fielding Overlay appears; pitching & batting hidden.
+    final remaining =
+        game.controller.activePitch!.flightTime - game.controller.pitchElapsedTime;
+    game.update(remaining);
     game.triggerSwing(powerSwing: false);
     await tester.pump();
     expect(game.controller.phase, equals(AtBatPhase.ballInPlay));
     expect(find.byKey(const Key('fielding_overlay_panel')), findsOneWidget);
     expect(find.byKey(const Key('assisted_fielding_toggle')), findsOneWidget);
-    expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
-    expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+    expect(find.byKey(const Key('pitch_icon_wheel')), findsNothing);
+    expect(find.byKey(const Key('batting_reticle_canvas')), findsNothing);
   });
 
-  testWidgets('HudSafeFrame clamps HUD inside a centered 16:9 area on ultrawide monitors', (
+  testWidgets('GameScreen clamps viewport and HUD inside centered 16:9 AspectRatio on ultrawide monitors', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(2560, 1080);
@@ -82,16 +88,16 @@ void main() {
     await tester.pumpWidget(DiamondChaosApp(game: DiamondChaosGame()));
     await tester.pump(const Duration(milliseconds: 50));
 
-    final frameRect = tester.getRect(
-      find.byKey(const Key('hud_safe_frame_box')),
+    final viewportRect = tester.getRect(
+      find.byKey(const Key('viewport_16_9_frame')),
     );
-    expect(frameRect.width, closeTo(1080 * 16 / 9, 0.5));
-    expect(frameRect.left, closeTo((2560 - 1920) / 2, 0.5));
-    expect(frameRect.right, closeTo(2560 - (2560 - 1920) / 2, 0.5));
+    expect(viewportRect.width, closeTo(1080 * 16 / 9, 0.5));
+    expect(viewportRect.left, closeTo((2560 - 1920) / 2, 0.5));
+    expect(viewportRect.right, closeTo(2560 - (2560 - 1920) / 2, 0.5));
 
-    // Scorebug stays inside the centered 16:9 safe zone rather than hugging x=0.
+    // Scorebug stays comfortably inset inside the centered 16:9 safe area.
     final scorebugRect = tester.getRect(find.byKey(const Key('retro_scorebug')));
-    expect(scorebugRect.left, greaterThanOrEqualTo(frameRect.left));
-    expect(scorebugRect.right, lessThanOrEqualTo(frameRect.right));
+    expect(scorebugRect.left, greaterThanOrEqualTo(viewportRect.left + 16));
+    expect(scorebugRect.right, lessThanOrEqualTo(viewportRect.right - 16));
   });
 }

@@ -176,10 +176,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
+      expect(find.byKey(const Key('viewport_16_9_frame')), findsOneWidget);
       expect(find.byKey(const Key('retro_scorebug')), findsOneWidget);
       expect(find.byKey(const Key('broadcast_ticker')), findsOneWidget);
-      expect(find.byKey(const Key('pitch_selector_panel')), findsOneWidget);
-      expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+      expect(find.byKey(const Key('pitch_icon_wheel')), findsOneWidget);
       expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
     });
 
@@ -204,11 +204,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
+      expect(find.byKey(const Key('viewport_16_9_frame')), findsOneWidget);
       expect(find.byKey(const Key('retro_scorebug')), findsOneWidget);
       expect(find.byKey(const Key('broadcast_ticker')), findsOneWidget);
-      expect(find.byKey(const Key('pitch_selector_panel')), findsOneWidget);
+      expect(find.byKey(const Key('pitch_icon_wheel')), findsOneWidget);
       expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
-      expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
     });
   });
 }

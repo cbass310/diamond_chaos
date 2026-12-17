@@ -1,15 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:diamond_chaos/game/diamond_chaos_game.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
+import 'package:diamond_chaos/sim/pitch_meter.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'hud_safe_frame.dart';
-
-/// Context-aware bottom-left MVP Pitch Selector (4-Seam, Curveball, Slider,
-/// Changeup with Hitter's Eye color dots), interactive Strike-Zone Target Aim
-/// Pad, and live MVP Pitch Accuracy Meter.
-///
-/// Hidden whenever the user is batting (`cpuPitchingEnabled` or once the pitch
-/// is in flight / in play).
+/// MVP Baseball 2005 Pitching Overlay:
+/// - **Compact Pitch-Icon Wheel** positioned right next to the strike zone
+///   (`4-Seam`, `Curve`, `Slider`, `Changeup` with Hitter's Eye color rings).
+/// - **Interactive Strike-Zone Aiming & 3-Click Meter Trigger**: hover/drag
+///   with mouse (or use WASD/Arrows/Left Stick) to move the on-field pitch aim
+///   cursor; click (or press Enter / Space / A) to step the curved 3-Click MVP
+///   Pitch Meter rendered next to the pitcher.
+/// - Automatically hides during batting, fielding, and once the 3-click meter
+///   is active so the curved meter next to the pitcher stays unobstructed.
 class PitchSelectorOverlay extends StatelessWidget {
   const PitchSelectorOverlay({required this.game, super.key});
 
@@ -20,389 +24,306 @@ class PitchSelectorOverlay extends StatelessWidget {
     return ValueListenableBuilder<GameHudState>(
       valueListenable: game.hudState,
       builder: (context, state, _) {
-        final isVisible =
+        final isUserPitching =
             !state.cpuPitchingEnabled &&
             !state.isGameOver &&
             state.phase == AtBatPhase.selectingPitch;
-        if (!isVisible) {
+
+        if (!isUserPitching) {
           return const SizedBox.shrink();
         }
 
-        final enabled = state.canSelectPitch;
-        return HudSafeFrame(
-          child: Align(
-            alignment: Alignment.bottomLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 42),
-              child: Opacity(
-                opacity: enabled ? 1.0 : 0.70,
-                child: Container(
-                  key: const Key('pitch_selector_panel'),
-                  width: 266,
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xEE18263A), Color(0xF50B1320)],
+        final isMeterIdle =
+            state.pitchMeterStage == PitchMeterStage.idle && !state.isWindingUp;
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final w = constraints.maxWidth;
+            final h = constraints.maxHeight;
+
+            // Anchor the compact Pitch-Icon Wheel cleanly right next to the
+            // strike zone's right edge (clamped comfortably inside safe padding).
+            final zoneRight = game.projection.projectOffset(
+              game.controller.strikeZone.halfWidth,
+              0.0,
+              game.controller.strikeZone.centerZ,
+            );
+            const wheelW = 148.0;
+            const wheelH = 144.0;
+            final wheelLeft = (zoneRight.dx + 22.0)
+                .clamp(24.0, math.max(24.0, w - wheelW - 24.0))
+                .toDouble();
+            final wheelTop = (zoneRight.dy - wheelH * 0.50)
+                .clamp(24.0, math.max(24.0, h - wheelH - 54.0))
+                .toDouble();
+
+            return Stack(
+              children: [
+                // Full-viewport pointer layer: hover/drag aims strike-zone pitch
+                // cursor; click drives Press 1 -> Press 2 -> Press 3 on the curved meter!
+                Positioned.fill(
+                  child: MouseRegion(
+                    onHover: isMeterIdle
+                        ? (e) => game.setPitchTargetFromScreenOffset(
+                              e.localPosition,
+                            )
+                        : null,
+                    child: GestureDetector(
+                      key: const Key('pitch_aim_field_layer'),
+                      behavior: HitTestBehavior.translucent,
+                      onPanUpdate: isMeterIdle
+                          ? (d) => game.setPitchTargetFromScreenOffset(
+                                d.localPosition,
+                              )
+                          : null,
+                      onTapDown: (_) => game.pressPitchMeter(),
                     ),
-                    border: Border.all(
-                      color: enabled
-                          ? const Color(0xFF6BB8FF)
-                          : const Color(0xFF3A4D66),
-                      width: 2,
-                    ),
-                    borderRadius: BorderRadius.circular(6),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0xAA000000),
-                        offset: Offset(0, 3),
-                        blurRadius: 8,
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Flexible(
-                            child: Text(
-                              'PITCH [1-4]',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Color(0xFF8AE2FF),
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ),
-                          if (state.lastPitchAccuracy != null)
-                            Text(
-                              'ACC ${(state.lastPitchAccuracy! * 100).round()}%',
-                              style: const TextStyle(
-                                color: Color(0xFFFFE566),
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                                fontFamily: 'monospace',
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-
-                      // Pitch buttons (left) + interactive Strike-Zone Aim Pad (right).
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Wrap(
-                              spacing: 4,
-                              runSpacing: 4,
-                              children: [
-                                for (final pitch in PitchType.values)
-                                  _PitchOptionButton(
-                                    pitch: pitch,
-                                    selected: state.selectedPitch == pitch,
-                                    enabled: enabled,
-                                    onTap: () => game.selectPitch(pitch),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          _PitchTargetPad(
-                            targetX: state.pitchTargetX,
-                            targetZ: state.pitchTargetZ,
-                            enabled: enabled,
-                            onTargetChanged: game.setPitchTarget,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 7),
-
-                      // Oscillating MVP Pitch Accuracy Meter bar.
-                      _PitchAccuracyMeter(value: state.pitchMeterValue),
-                      const SizedBox(height: 6),
-
-                      // Throw Pitch action button.
-                      SizedBox(
-                        height: 28,
-                        child: ElevatedButton(
-                          key: const Key('throw_pitch_button'),
-                          onPressed: enabled ? () => game.startPitch() : null,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFD93829),
-                            disabledBackgroundColor: const Color(0xFF394657),
-                            foregroundColor: Colors.white,
-                            padding: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                          child: Text(
-                            state.isWindingUp
-                                ? 'WINDING UP...'
-                                : 'THROW ${_shortPitchLabel(state.selectedPitch)} [ENTER]',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.6,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
-              ),
-            ),
-          ),
+
+                // Compact Pitch-Icon Wheel directly next to the strike zone
+                // (hides once Press 1 starts the curved meter next to the pitcher!).
+                if (isMeterIdle)
+                  Positioned(
+                    left: wheelLeft,
+                    top: wheelTop,
+                    width: wheelW,
+                    child: _PitchIconWheel(
+                      selectedPitch: state.selectedPitch,
+                      onSelectPitch: game.selectPitch,
+                      onStartPitchMeter: game.pressPitchMeter,
+                    ),
+                  ),
+              ],
+            );
+          },
         );
       },
     );
   }
 
-  static String _shortPitchLabel(PitchType pitch) => switch (pitch) {
-    PitchType.fourSeamFastball => '4-SEAM',
-    PitchType.curveball => 'CURVE',
-    PitchType.slider => 'SLIDER',
-    PitchType.changeup => 'CHANGE',
+  static String shortCode(PitchType pitch) => switch (pitch) {
+    PitchType.fourSeamFastball => '4S',
+    PitchType.curveball => 'CB',
+    PitchType.slider => 'SL',
+    PitchType.changeup => 'CH',
   };
 
-  static Color _eyeDotColor(HittersEyeColor c) => switch (c) {
-    HittersEyeColor.red => const Color(0xFFFF3B3B),
-    HittersEyeColor.blue => const Color(0xFF33A8FF),
-    HittersEyeColor.yellow => const Color(0xFFFFE033),
-    HittersEyeColor.green => const Color(0xFF2EE86C),
+  static Color eyeColor(HittersEyeColor c) => switch (c) {
+    HittersEyeColor.red => const Color(0xFFFF3838),
+    HittersEyeColor.blue => const Color(0xFF2CB8FF),
+    HittersEyeColor.yellow => const Color(0xFFFFE536),
+    HittersEyeColor.green => const Color(0xFF28F06E),
   };
 }
 
-class _PitchOptionButton extends StatelessWidget {
-  const _PitchOptionButton({
-    required this.pitch,
-    required this.selected,
-    required this.enabled,
-    required this.onTap,
+class _PitchIconWheel extends StatelessWidget {
+  const _PitchIconWheel({
+    required this.selectedPitch,
+    required this.onSelectPitch,
+    required this.onStartPitchMeter,
   });
 
-  final PitchType pitch;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = PitchSelectorOverlay._shortPitchLabel(pitch);
-    final dotColor = PitchSelectorOverlay._eyeDotColor(pitch.hittersEyeColor);
-
-    return InkWell(
-      key: Key('pitch_btn_${pitch.name}'),
-      onTap: enabled ? onTap : null,
-      child: Container(
-        width: 91,
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF23538A) : const Color(0xFF162334),
-          border: Border.all(
-            color: selected ? const Color(0xFFFFD84D) : const Color(0xFF3A5270),
-            width: selected ? 1.8 : 1,
-          ),
-          borderRadius: BorderRadius.circular(3),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 6,
-              height: 6,
-              margin: const EdgeInsets.only(right: 4),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: dotColor,
-              ),
-            ),
-            Expanded(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selected ? const Color(0xFFFFF4C2) : Colors.white,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-            Text(
-              '${pitch.speedMph.round()}',
-              style: const TextStyle(
-                color: Color(0xFF8AE2FF),
-                fontSize: 9,
-                fontWeight: FontWeight.bold,
-                fontFamily: 'monospace',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Interactive mini strike-zone target pad allowing the pitcher to aim a spot.
-class _PitchTargetPad extends StatelessWidget {
-  const _PitchTargetPad({
-    required this.targetX,
-    required this.targetZ,
-    required this.enabled,
-    required this.onTargetChanged,
-  });
-
-  final double targetX;
-  final double targetZ;
-  final bool enabled;
-  final void Function(double x, double z) onTargetChanged;
-
-  static const double _padW = 50.0;
-  static const double _padH = 54.0;
-
-  void _updateFromLocal(Offset local) {
-    if (!enabled) {
-      return;
-    }
-    final nx = ((local.dx / _padW) * 2.0 - 1.0).clamp(-1.0, 1.0);
-    final nz = (1.0 - (local.dy / _padH)).clamp(0.0, 1.0);
-    final worldX = nx * 1.15;
-    final worldZ = 1.2 + nz * 2.6;
-    onTargetChanged(worldX, worldZ);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dotX =
-        (((targetX / 1.15) + 1.0) * 0.5 * _padW).clamp(4.0, _padW - 4.0);
-    final dotY =
-        ((1.0 - ((targetZ - 1.2) / 2.6)) * _padH).clamp(4.0, _padH - 4.0);
-
-    return GestureDetector(
-      key: const Key('pitch_target_pad'),
-      onTapDown: (d) => _updateFromLocal(d.localPosition),
-      onPanUpdate: (d) => _updateFromLocal(d.localPosition),
-      child: Container(
-        width: _padW,
-        height: _padH,
-        decoration: BoxDecoration(
-          color: const Color(0xFF0E1929),
-          border: Border.all(color: const Color(0xFF5D84B3)),
-          borderRadius: BorderRadius.circular(3),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              left: 9,
-              right: 9,
-              top: 8,
-              bottom: 8,
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border.all(color: const Color(0x88FFFFFF)),
-                ),
-              ),
-            ),
-            Positioned(
-              left: dotX - 4,
-              top: dotY - 4,
-              child: Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFFFF4D4D),
-                  border: Border.all(color: Colors.white, width: 1.2),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PitchAccuracyMeter extends StatelessWidget {
-  const _PitchAccuracyMeter({required this.value});
-
-  final double value;
+  final PitchType selectedPitch;
+  final void Function(PitchType pitch) onSelectPitch;
+  final VoidCallback onStartPitchMeter;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      key: const Key('pitch_icon_wheel'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text(
-          'MVP PITCH METER',
-          style: TextStyle(
-            color: Color(0xFF9EB3CC),
-            fontSize: 8,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.7,
+        // Compass diamond wheel: 4S (top), SL (left), CH (right), CB (bottom),
+        // with a crisp center PITCH trigger hub.
+        SizedBox(
+          width: 138,
+          height: 122,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // Subtle dark circular wheel ring behind the 4 icons.
+              Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xB809121F),
+                  border: Border.all(
+                    color: const Color(0x775A86B8),
+                    width: 1.5,
+                  ),
+                ),
+              ),
+
+              // Top: 4-Seam Fastball [1]
+              Positioned(
+                top: 0,
+                child: _PitchWheelNode(
+                  pitch: PitchType.fourSeamFastball,
+                  hotkey: '1',
+                  selected: selectedPitch == PitchType.fourSeamFastball,
+                  onTap: () => onSelectPitch(PitchType.fourSeamFastball),
+                ),
+              ),
+
+              // Left: Slider [3]
+              Positioned(
+                left: 0,
+                child: _PitchWheelNode(
+                  pitch: PitchType.slider,
+                  hotkey: '3',
+                  selected: selectedPitch == PitchType.slider,
+                  onTap: () => onSelectPitch(PitchType.slider),
+                ),
+              ),
+
+              // Right: Changeup [4]
+              Positioned(
+                right: 0,
+                child: _PitchWheelNode(
+                  pitch: PitchType.changeup,
+                  hotkey: '4',
+                  selected: selectedPitch == PitchType.changeup,
+                  onTap: () => onSelectPitch(PitchType.changeup),
+                ),
+              ),
+
+              // Bottom: Curveball [2]
+              Positioned(
+                bottom: 0,
+                child: _PitchWheelNode(
+                  pitch: PitchType.curveball,
+                  hotkey: '2',
+                  selected: selectedPitch == PitchType.curveball,
+                  onTap: () => onSelectPitch(PitchType.curveball),
+                ),
+              ),
+
+              // Center PITCH hub (starts Press 1 on the 3-click MVP Pitch Meter).
+              GestureDetector(
+                key: const Key('throw_pitch_button'),
+                onTap: onStartPitchMeter,
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFFE03E2E), Color(0xFF9C1F14)],
+                    ),
+                    border: Border.all(
+                      color: const Color(0xFFFFE566),
+                      width: 1.8,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0xAA000000), blurRadius: 5),
+                    ],
+                  ),
+                  child: const Text(
+                    'GO',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 2),
-        SizedBox(
-          key: const Key('pitch_accuracy_meter'),
-          height: 13,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final w = constraints.maxWidth;
-              final markerX =
-                  (value.clamp(0.0, 1.0) * (w - 4)).clamp(0.0, w - 4);
-              return Stack(
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(2),
-                      border: Border.all(color: const Color(0xFF8EA1B8)),
-                      gradient: const LinearGradient(
-                        colors: [
-                          Color(0xFFD63232),
-                          Color(0xFFF2B705),
-                          Color(0xFF2ECC58),
-                          Color(0xFFF2B705),
-                          Color(0xFFD63232),
-                        ],
-                        stops: [0.0, 0.30, 0.50, 0.70, 1.0],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: w * 0.5 - 1,
-                    top: 0,
-                    bottom: 0,
-                    child: Container(width: 2, color: const Color(0x88000000)),
-                  ),
-                  Positioned(
-                    left: markerX,
-                    top: 0,
-                    bottom: 0,
-                    child: Container(
-                      width: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: Border.all(color: Colors.black, width: 0.8),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
+        const SizedBox(height: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: const Color(0xD6091220),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0x666FA2DB)),
+          ),
+          child: const Text(
+            'AIM + ENTER / CLICK',
+            style: TextStyle(
+              color: Color(0xFFD8EBFF),
+              fontSize: 7.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6,
+            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PitchWheelNode extends StatelessWidget {
+  const _PitchWheelNode({
+    required this.pitch,
+    required this.hotkey,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final PitchType pitch;
+  final String hotkey;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ring = PitchSelectorOverlay.eyeColor(pitch.hittersEyeColor);
+    final code = PitchSelectorOverlay.shortCode(pitch);
+
+    return GestureDetector(
+      key: Key('pitch_btn_${pitch.name}'),
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected ? const Color(0xF01C3B66) : const Color(0xDF0D1829),
+          border: Border.all(
+            color: selected ? const Color(0xFFFFE566) : ring,
+            width: selected ? 2.6 : 1.8,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: selected ? ring.withValues(alpha: 0.65) : const Color(0x88000000),
+              blurRadius: selected ? 8 : 4,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              code,
+              style: TextStyle(
+                color: selected ? const Color(0xFFFFF4C2) : Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                height: 1.0,
+              ),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              '${pitch.speedMph.round()}',
+              style: TextStyle(
+                color: ring,
+                fontSize: 7.5,
+                fontWeight: FontWeight.w900,
+                fontFamily: 'monospace',
+                height: 1.0,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

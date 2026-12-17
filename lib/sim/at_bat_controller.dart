@@ -392,11 +392,14 @@ class AtBatController {
     required double targetZ,
     Vec3 releasePosition = defaultReleasePosition,
     double plateY = 0.0,
+    double speedScale = 1.0,
+    double breakScale = 1.0,
   }) {
     final target = Vec3(targetX, plateY, targetZ);
     final dp = target - releasePosition;
-    final accel = BallPhysics.gravityVector + pitchType.magnusAcceleration;
-    final speed = pitchType.speedFps;
+    final scaledBreak = pitchType.magnusAcceleration * breakScale.clamp(0.4, 1.4);
+    final accel = BallPhysics.gravityVector + scaledBreak;
+    final speed = pitchType.speedFps * speedScale.clamp(0.75, 1.15);
 
     final a = 0.25 * accel.lengthSquared;
     final b = -(speed * speed + dp.dot(accel));
@@ -440,6 +443,8 @@ class AtBatController {
     required double targetX,
     required double targetZ,
     Vec3 releasePosition = defaultReleasePosition,
+    double speedScale = 1.0,
+    double breakScale = 1.0,
   }) {
     if (_phase != AtBatPhase.selectingPitch) {
       throw StateError(
@@ -448,11 +453,14 @@ class AtBatController {
       );
     }
 
+    final clampedBreak = breakScale.clamp(0.4, 1.4);
     final solution = solvePitchTrajectory(
       pitchType: pitchType,
       targetX: targetX,
       targetZ: targetZ,
       releasePosition: releasePosition,
+      speedScale: speedScale,
+      breakScale: clampedBreak,
     );
 
     _activePitch = solution;
@@ -466,7 +474,7 @@ class AtBatController {
     ball.launch(
       position: solution.releasePosition,
       velocity: solution.initialVelocity,
-      spinAcceleration: pitchType.magnusAcceleration,
+      spinAcceleration: pitchType.magnusAcceleration * clampedBreak,
     );
 
     _phase = AtBatPhase.pitchInFlight;

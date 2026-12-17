@@ -6,6 +6,7 @@ import 'package:diamond_chaos/main.dart';
 import 'package:diamond_chaos/sim/at_bat_controller.dart';
 import 'package:diamond_chaos/sim/fielding_controller.dart';
 import 'package:diamond_chaos/sim/game_controller.dart';
+import 'package:diamond_chaos/sim/pitch_meter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gamepads/gamepads.dart' as gp;
 import 'package:material_ui/material_ui.dart';
@@ -237,15 +238,26 @@ void main() {
       expect(game.pitchTargetX, greaterThan(0.7));
       expect(game.pitchTargetZ, greaterThan(game.controller.strikeZone.centerZ));
 
-      // 1st press of A / Cross starts MVP Pitch Meter sweep from 0.0 (does not throw yet).
+      // Press 1 of A / Cross starts curved MVP Pitch Meter rising toward max power.
       pad.handleNormalizedEvent(_btnEvent(gp.GamepadButton.a, true));
       pad.handleNormalizedEvent(_btnEvent(gp.GamepadButton.a, false));
       expect(pad.isPitchMeterArmed, isTrue);
       expect(game.controller.phase, equals(AtBatPhase.selectingPitch));
-      expect(game.hudState.value.pitchMeterValue, closeTo(0.0, 1e-6));
+      expect(game.hudState.value.pitchMeterStage, equals(PitchMeterStage.risingPower));
 
-      // Step meter toward sweet spot, then 2nd press of A / Cross stops meter & throws pitch!
-      game.update(0.35);
+      // Let power climb, then Press 2 locks velocity/break and sends needle back down.
+      game.update(0.40);
+      pad.handleNormalizedEvent(_btnEvent(gp.GamepadButton.a, true));
+      pad.handleNormalizedEvent(_btnEvent(gp.GamepadButton.a, false));
+      expect(pad.isPitchMeterArmed, isTrue);
+      expect(
+        game.hudState.value.pitchMeterStage,
+        equals(PitchMeterStage.fallingAccuracy),
+      );
+      expect(game.hudState.value.pitchMeterLockedPower, greaterThan(0.4));
+
+      // Step needle down toward the green zone, then Press 3 locks accuracy & throws pitch!
+      game.update(0.42);
       pad.handleNormalizedEvent(_btnEvent(gp.GamepadButton.a, true));
       pad.handleNormalizedEvent(_btnEvent(gp.GamepadButton.a, false));
       expect(pad.isPitchMeterArmed, isFalse);

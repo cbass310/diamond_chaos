@@ -164,15 +164,14 @@ void main() {
 
         expect(game.controller.phase, equals(AtBatPhase.pitchInFlight));
 
-        // 2. Advance into Hitter's Eye vision window and verify blue Curveball tell badge!
+        // 2. Advance into Hitter's Eye vision window: blue glow on baseball, NO text spoiler on scorebug!
         game.update(0.10);
         await tester.pump();
         expect(game.controller.hittersEye.isVisible, isTrue);
         expect(game.controller.hittersEye.color, equals(HittersEyeColor.blue));
-        expect(find.byKey(const Key('hitters_eye_badge')), findsOneWidget);
-        expect(find.text("HITTER'S EYE: CURVEBALL"), findsOneWidget);
+        expect(find.byKey(const Key('hitters_eye_badge')), findsNothing);
 
-        // 3. Position reticle slightly above ball to hit a sharp grounder toward SS (-x)!
+        // 3. Position reticle slightly above ball + downward directional bias to hit a sharp grounder toward SS (-x)!
         game.moveReticleWorld(-0.12, 2.78);
         final remainingFlight =
             game.controller.activePitch!.flightTime -
@@ -181,20 +180,21 @@ void main() {
         game.update(remainingFlight);
         await tester.pump();
 
-        // Trigger Contact swing via Space key.
-        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        // Trigger Contact swing via Space key with downward grounder aim.
+        game.triggerSwing(powerSwing: false, aimX: -0.25, aimZ: -0.65);
         await tester.pump();
 
         expect(game.controller.phase, equals(AtBatPhase.ballInPlay));
         expect(game.controller.lastSwing?.contactMade, isTrue);
         expect(game.controller.lastSwing!.launchAngleDeg!, lessThan(5.0));
+        expect(game.lastTimingPopupLabel, equals('EARLY'));
         expect(
           game.fieldingController.phase,
           equals(FieldingPhase.trackingBall),
         );
         expect(find.byKey(const Key('fielding_overlay_panel')), findsOneWidget);
-        expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
-        expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+        expect(find.byKey(const Key('pitch_icon_wheel')), findsNothing);
+        expect(find.byKey(const Key('batting_reticle_canvas')), findsNothing);
 
         // Toggle Assisted Fielding OFF then back ON while fielding is active.
         await tester.tap(find.byKey(const Key('assisted_fielding_toggle')));
@@ -204,7 +204,7 @@ void main() {
         await tester.pump();
         expect(game.fieldingController.assistedFielding, isTrue);
 
-        // 4. Advance simulation until assisted fielder scoops the grounder -> Hold-to-Throw meter appears!
+        // 4. Advance simulation until assisted fielder scoops the grounder -> on-fielder Hold-to-Throw meter activates!
         for (var i = 0;
             i < 300 &&
                 game.fieldingController.phase == FieldingPhase.trackingBall;
@@ -217,11 +217,11 @@ void main() {
           game.fieldingController.phase,
           equals(FieldingPhase.chargingThrow),
         );
-        expect(find.byKey(const Key('throw_accuracy_meter')), findsOneWidget);
-        expect(find.byKey(const Key('hold_to_throw_button')), findsOneWidget);
+        expect(game.fieldingController.ballHolder, isNotNull);
+        expect(find.byKey(const Key('throw_target_1B')), findsOneWidget);
 
-        // 5. Hold [E] key until meter reaches the crisp green zone (~0.68), then release [E]!
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyE);
+        // 5. Hold [1] key until on-fielder meter reaches the crisp green zone (~0.68), then release [1]!
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.digit1);
         await tester.pump();
         expect(game.fieldingController.isChargingThrow, isTrue);
 
@@ -229,7 +229,7 @@ void main() {
             game.fieldingController.isChargingThrow) {
           game.update(1.0 / 120.0);
         }
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyE);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.digit1);
         await tester.pump();
 
         expect(
@@ -285,29 +285,28 @@ void main() {
         await tester.pumpWidget(DiamondChaosApp(game: game));
         await tester.pump(const Duration(milliseconds: 50));
 
-        // When user is batting (CPU pitching), PitchSelector and Fielding are hidden.
-        expect(find.byKey(const Key('pitch_selector_panel')), findsNothing);
+        // When user is batting (CPU pitching), pitch wheel, corner swing box, and fielding are hidden.
+        expect(find.byKey(const Key('pitch_icon_wheel')), findsNothing);
         expect(find.byKey(const Key('fielding_overlay_panel')), findsNothing);
-        expect(find.byKey(const Key('batting_controls_panel')), findsOneWidget);
+        expect(find.byKey(const Key('batting_controls_panel')), findsNothing);
+        expect(find.byKey(const Key('batting_reticle_canvas')), findsOneWidget);
 
-        // Toggle HR Derby ON and verify Scorebug shows DERBY badge.
-        await tester.tap(find.byKey(const Key('hr_derby_toggle')));
+        // Enable HR Derby and Load-and-Fire mode, verifying Scorebug updates to DERBY.
+        game.setHomeRunDerby(true);
+        game.setLoadAndFire(true);
         await tester.pump();
         expect(game.homeRunDerbyMode, isTrue);
+        expect(game.loadAndFireEnabled, isTrue);
         expect(find.text('DERBY'), findsOneWidget);
 
-        // Enable Load-and-Fire toggle.
-        await tester.tap(find.byKey(const Key('load_and_fire_toggle')));
+        // Move directional aim with arrow keys, then release back to neutral.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
-        expect(game.loadAndFireEnabled, isTrue);
-
-        // Move reticle with arrow keys, then re-center on (0.0, 2.5).
-        final initialX = game.controller.reticleX;
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        expect(game.directionalAimX, greaterThan(0.0));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
-        expect(game.controller.reticleX, greaterThan(initialX));
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-        await tester.pump();
+        expect(game.directionalAimX, closeTo(0.0, 1e-6));
+        game.moveReticleWorld(0.0, 2.5);
 
         // Throw Derby grooved fastball and advance through windup.
         game.startPitch(targetX: 0.0, targetZ: 2.5);
@@ -333,6 +332,9 @@ void main() {
         expect(game.controller.lastSwing?.contactMade, isTrue);
         expect(game.controller.lastSwing!.loadBonus, greaterThan(0.8));
         expect(game.controller.lastSwing!.exitVelocityMph!, greaterThan(116.0));
+        expect(game.lastTimingPopupLabel, equals('PERFECT'));
+        expect(game.hitStopRemaining, closeTo(DiamondChaosGame.solidContactHitStopSec, 1e-6));
+        expect(game.shakeRemaining, greaterThan(0.0));
 
         // Simulate flight over CF wall -> HOME RUN!
         for (var i = 0; i < 240 && !game.isHomeRun; i++) {

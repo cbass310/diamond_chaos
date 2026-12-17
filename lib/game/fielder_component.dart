@@ -225,6 +225,141 @@ class FielderComponent extends Component {
       ui.Paint()
         ..color = ui.Color.lerp(activeCap, const ui.Color(0xFF060A14), 0.35)!,
     );
+
+    // 7. On-Fielder MVP Hold-to-Throw Accuracy Meter floating directly above
+    //    the fielder who scooped the ball!
+    final showOnFieldMeter =
+        isHolder &&
+        (fieldingController.phase == FieldingPhase.chargingThrow ||
+            fieldingController.phase == FieldingPhase.throwInFlight);
+    if (showOnFieldMeter) {
+      _renderOnFieldThrowMeter(canvas, cx, baseY - u * 9.3);
+    }
+  }
+
+  void _renderOnFieldThrowMeter(ui.Canvas canvas, double cx, double anchorY) {
+    final vp = projection.viewportSize;
+    final barW = (vp.x * 0.072).clamp(66.0, 96.0).toDouble();
+    const barH = 12.0;
+
+    final left = (cx - barW * 0.5)
+        .clamp(12.0, math.max(12.0, vp.x - barW - 12.0))
+        .toDouble();
+    final top = (anchorY - barH)
+        .clamp(28.0, math.max(28.0, vp.y - barH - 24.0))
+        .toDouble();
+    final barRect = ui.Rect.fromLTWH(left, top, barW, barH);
+
+    final greenStart = FieldingController.greenZoneMin;
+    final greenEnd = FieldingController.greenZoneMax;
+    final fillVal = fieldingController.throwMeterValue.clamp(0.0, 1.0);
+    final isCharging = fieldingController.isChargingThrow;
+    final targetLabel = fieldingController.targetThrowBase.label;
+
+    // Dark drop shadow + outer frame.
+    canvas.drawRRect(
+      ui.RRect.fromRectAndRadius(barRect.inflate(2.5), const ui.Radius.circular(4)),
+      ui.Paint()..color = const ui.Color(0xE8070D18),
+    );
+
+    // Left yellow/amber underthrow zone (0.0 .. greenStart).
+    canvas.drawRect(
+      ui.Rect.fromLTWH(left, top, barW * greenStart, barH),
+      ui.Paint()..color = const ui.Color(0xFFD99A1E),
+    );
+    // Crisp GREEN laser throw zone (greenStart .. greenEnd).
+    canvas.drawRect(
+      ui.Rect.fromLTWH(
+        left + barW * greenStart,
+        top,
+        barW * (greenEnd - greenStart),
+        barH,
+      ),
+      ui.Paint()..color = const ui.Color(0xFF28E065),
+    );
+    // Right RED overthrow zone (greenEnd .. 1.0).
+    canvas.drawRect(
+      ui.Rect.fromLTWH(
+        left + barW * greenEnd,
+        top,
+        barW * (1.0 - greenEnd),
+        barH,
+      ),
+      ui.Paint()..color = const ui.Color(0xFFE03131),
+    );
+
+    // Live charge fill overlay + bright white indicator needle.
+    if (fillVal > 0.0) {
+      canvas.drawRect(
+        ui.Rect.fromLTWH(left, top, barW * fillVal, barH),
+        ui.Paint()..color = const ui.Color(0x8CFFFFFF),
+      );
+      final needleX = left + barW * fillVal;
+      canvas.drawLine(
+        ui.Offset(needleX, top - 3.0),
+        ui.Offset(needleX, top + barH + 3.0),
+        ui.Paint()
+          ..color = const ui.Color(0xFF0A101A)
+          ..strokeWidth = 4.2
+          ..strokeCap = ui.StrokeCap.round,
+      );
+      canvas.drawLine(
+        ui.Offset(needleX, top - 2.0),
+        ui.Offset(needleX, top + barH + 2.0),
+        ui.Paint()
+          ..color = const ui.Color(0xFFFFFFFF)
+          ..strokeWidth = 2.2
+          ..strokeCap = ui.StrokeCap.round,
+      );
+    }
+
+    // Crisp border around the meter bar.
+    canvas.drawRRect(
+      ui.RRect.fromRectAndRadius(barRect, const ui.Radius.circular(2.5)),
+      ui.Paint()
+        ..color = isCharging
+            ? const ui.Color(0xFFFFE566)
+            : const ui.Color(0xFFFFFFFF)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+
+    // Compact target-base callout directly above the bar (`-> 1B`, `-> 2B`, etc.).
+    final tagText = fieldingController.phase == FieldingPhase.throwInFlight
+        ? 'TO $targetLabel!'
+        : (isCharging ? 'RELEASE -> $targetLabel' : 'HOLD 1-4 -> $targetLabel');
+    final pBuilder = ui.ParagraphBuilder(
+      ui.ParagraphStyle(textAlign: ui.TextAlign.center),
+    )
+      ..pushStyle(
+        ui.TextStyle(
+          color: isCharging
+              ? const ui.Color(0xFFFFE566)
+              : const ui.Color(0xFFFFFFFF),
+          fontSize: 9.5,
+          fontWeight: ui.FontWeight.w900,
+          letterSpacing: 0.5,
+        ),
+      )
+      ..addText(tagText);
+    final para = pBuilder.build()
+      ..layout(const ui.ParagraphConstraints(width: 120));
+    final pillW = math.max(barW, para.maxIntrinsicWidth + 10.0);
+    final pillLeft = (cx - pillW * 0.5)
+        .clamp(8.0, math.max(8.0, vp.x - pillW - 8.0))
+        .toDouble();
+    final pillTop = top - para.height - 6.0;
+    canvas.drawRRect(
+      ui.RRect.fromRectAndRadius(
+        ui.Rect.fromLTWH(pillLeft, pillTop, pillW, para.height + 4.0),
+        const ui.Radius.circular(4),
+      ),
+      ui.Paint()..color = const ui.Color(0xE00A1322),
+    );
+    canvas.drawParagraph(
+      para,
+      ui.Offset(pillLeft + (pillW - para.width) * 0.5, pillTop + 2.0),
+    );
   }
 }
 

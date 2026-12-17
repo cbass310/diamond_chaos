@@ -47,7 +47,7 @@ class ScorebugOverlay extends StatelessWidget {
                 child: _BroadcastScorebug(state: state),
               ),
 
-              // Top-right: Lightweight contextual badges only (never a bulky permanent box).
+              // Top-right: Lightweight contextual badges only (NO Hitter's Eye text spoiler).
               Align(
                 alignment: Alignment.topRight,
                 child: Column(
@@ -58,16 +58,8 @@ class ScorebugOverlay extends StatelessWidget {
                       _GamepadConnectedBadge(
                         deviceName: state.connectedGamepadName,
                       ),
-                    if (state.hittersEye.isVisible &&
-                        state.hittersEye.color != null) ...[
-                      if (state.isGamepadConnected) const SizedBox(height: 6),
-                      _HittersEyeBadge(color: state.hittersEye.color!),
-                    ],
                     if (showStatcastPill) ...[
-                      if (state.isGamepadConnected ||
-                          (state.hittersEye.isVisible &&
-                              state.hittersEye.color != null))
-                        const SizedBox(height: 6),
+                      if (state.isGamepadConnected) const SizedBox(height: 6),
                       _StatcastPillCard(state: state),
                     ],
                   ],
@@ -447,59 +439,6 @@ class _GamepadConnectedBadge extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _HittersEyeBadge extends StatelessWidget {
-  const _HittersEyeBadge({required this.color});
-
-  final HittersEyeColor color;
-
-  @override
-  Widget build(BuildContext context) {
-    final (label, swatch) = switch (color) {
-      HittersEyeColor.red => ('FASTBALL', const Color(0xFFFF3B3B)),
-      HittersEyeColor.blue => ('CURVEBALL', const Color(0xFF33A8FF)),
-      HittersEyeColor.yellow => ('SLIDER', const Color(0xFFFFE033)),
-      HittersEyeColor.green => ('CHANGEUP', const Color(0xFF2EE86C)),
-    };
-
-    return Container(
-      key: const Key('hitters_eye_badge'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: const Color(0xF00D1624),
-        border: Border.all(color: swatch, width: 2),
-        borderRadius: BorderRadius.circular(5),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x99000000),
-            offset: Offset(0, 2),
-            blurRadius: 5,
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            margin: const EdgeInsets.only(right: 6),
-            decoration: BoxDecoration(shape: BoxShape.circle, color: swatch),
-          ),
-          Text(
-            "HITTER'S EYE: $label",
-            style: TextStyle(
-              color: swatch,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.7,
-            ),
-          ),
-        ],
       ),
     );
   }

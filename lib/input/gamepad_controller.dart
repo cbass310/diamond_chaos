@@ -486,17 +486,22 @@ class DiamondGamepadController {
 
   void _applyLeftStickToGame(DiamondChaosGame game) {
     final phase = game.controller.phase;
-    if (phase == AtBatPhase.selectingPitch && !game.isWindingUp) {
-      // Pitching: Left Stick aims pitch target in/around strike zone.
-      final targetX = (_leftStickX * 1.25).clamp(-1.25, 1.25);
+    if (phase == AtBatPhase.selectingPitch &&
+        !game.isWindingUp &&
+        !game.cpuPitchingEnabled) {
+      // Pitching: Left Stick aims pitch cursor inside/around strike zone.
+      final targetX = (_leftStickX * 1.25).clamp(-1.35, 1.35);
       final targetZ =
           (game.controller.strikeZone.centerZ + _leftStickY * 1.4).clamp(
-            1.1,
-            3.9,
+            1.05,
+            3.95,
           );
       game.setPitchTarget(targetX, targetZ);
-    } else if (phase == AtBatPhase.pitchInFlight) {
-      // Batting: Left Stick moves directional aim/reticle (aimX, aimZ).
+    } else if (phase == AtBatPhase.pitchInFlight ||
+        (phase == AtBatPhase.selectingPitch && game.cpuPitchingEnabled)) {
+      // Batting: Left Stick applies continuous MVP directional swing influence
+      // (up = fly, down = grounder, left/right = pull/push).
+      game.setDirectionalAim(_leftStickX, _leftStickY);
       final reticleX = (_leftStickX * 1.4).clamp(-1.6, 1.6);
       final reticleZ =
           (game.controller.strikeZone.centerZ + _leftStickY * 1.4).clamp(
@@ -611,7 +616,7 @@ class DiamondGamepadController {
       _activeThrowBase = null;
     }
 
-    // 2. Pitching (selectingPitch): D-Pad/face select pitch, A starts/stops meter.
+    // 2. Pitching (selectingPitch): D-Pad/face select pitch, A runs 3-click MVP Pitch Meter.
     if (phase == AtBatPhase.selectingPitch && !game.isWindingUp) {
       if (isPressed) {
         _handlePitchingButtonPressed(game, button);
@@ -686,15 +691,10 @@ class DiamondGamepadController {
       case gp.GamepadButton.dpadRight:
       case gp.GamepadButton.rightBumper:
         game.selectPitch(PitchType.changeup);
-      // A / Cross starts and stops the MVP Pitch Meter!
+      // A / Cross drives the 3-Click MVP Pitch Meter (Press 1 rise -> Press 2 lock power -> Press 3 accuracy)!
       case gp.GamepadButton.a:
-        if (!_pitchMeterArmed) {
-          _pitchMeterArmed = true;
-          game.startPitchMeterSweep();
-        } else {
-          _pitchMeterArmed = false;
-          game.startPitch();
-        }
+        game.pressPitchMeter();
+        _pitchMeterArmed = game.pitchMeter.isActive;
       case gp.GamepadButton.start:
         _pitchMeterArmed = false;
         game.startPitch();
@@ -762,13 +762,12 @@ class DiamondGamepadController {
       if (isPressed) {
         _activeThrowButton = button;
         _activeThrowBase = mappedBase;
-        game.selectThrowTarget(mappedBase);
-        game.beginFieldingThrowCharge(targetBase: mappedBase);
+        game.holdThrowButton(mappedBase);
       } else if (_activeThrowButton == button) {
         final target = _activeThrowBase ?? mappedBase;
         _activeThrowButton = null;
         _activeThrowBase = null;
-        game.releaseFieldingThrow(targetBase: target);
+        game.releaseThrowButton(target);
       }
       return;
     }
